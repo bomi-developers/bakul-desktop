@@ -1,0 +1,941 @@
+import 'package:material_ui/material_ui.dart';
+import '../data/default_products.dart';
+import '../models/pos_models.dart';
+import '../state/pos_controller.dart';
+import '../theme/pos_theme.dart';
+import '../utils/formatters.dart';
+import 'modals/modal_shell.dart';
+import 'product_avatar.dart';
+
+class StockPage extends StatefulWidget {
+  final PosController controller;
+  final void Function(Product product, StockMutationType initialType)
+      onOpenAdjustStock;
+
+  const StockPage({
+    super.key,
+    required this.controller,
+    required this.onOpenAdjustStock,
+  });
+
+  @override
+  State<StockPage> createState() => _StockPageState();
+}
+
+class _StockPageState extends State<StockPage> {
+  final TextEditingController _searchCtrl = TextEditingController();
+  int _tabIndex = 0; // 0 = Stok Produk, 1 = Riwayat Mutasi
+  String _searchQuery = '';
+  String _statusFilter = 'all'; // 'all' | 'safe' | 'low' | 'empty'
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  List<Product> _filteredProducts(List<Product> all) {
+    final q = _searchQuery.trim().toLowerCase();
+    final list = all.where((p) {
+      if (_statusFilter == 'safe' && p.stockStatus != StockStatus.safe) {
+        return false;
+      }
+      if (_statusFilter == 'low' && p.stockStatus != StockStatus.low) {
+        return false;
+      }
+      if (_statusFilter == 'empty' && p.stockStatus != StockStatus.empty) {
+        return false;
+      }
+      if (q.isNotEmpty) {
+        return p.name.toLowerCase().contains(q) ||
+            p.sku.toLowerCase().contains(q) ||
+            p.barcode.toLowerCase().contains(q);
+      }
+      return true;
+    }).toList();
+
+    // Sort critical stock (empty -> low -> safe) first for instant visibility
+    list.sort((a, b) {
+      int rank(StockStatus s) =>
+          s == StockStatus.empty ? 0 : (s == StockStatus.low ? 1 : 2);
+      final cmp = rank(a.stockStatus).compareTo(rank(b.stockStatus));
+      if (cmp != 0) return cmp;
+      return a.name.compareTo(b.name);
+    });
+    return list;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final all = widget.controller.products;
+    final safeCount =
+        all.where((p) => p.stockStatus == StockStatus.safe).length;
+    final lowCount = all.where((p) => p.stockStatus == StockStatus.low).length;
+    final emptyCount =
+        all.where((p) => p.stockStatus == StockStatus.empty).length;
+    final totalInventoryValue = all.fold<int>(
+      0,
+      (sum, p) => sum + (p.stock * p.price).round(),
+    );
+
+    final filtered = _filteredProducts(all);
+    final logs = widget.controller.stockLogs;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(22, 18, 22, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // 4 Stock KPI Cards
+          Row(
+            children: [
+              Expanded(
+                child: _StockKpiCard(
+                  icon: Icons.verified_outlined,
+                  iconBg: PosColors.primarySoft,
+                  iconColor: PosColors.primary,
+                  label: 'Stok Aman',
+                  value: '$safeCount produk',
+                  sub: 'Di atas batas minimum',
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _StockKpiCard(
+                  icon: Icons.warning_amber_rounded,
+                  iconBg: PosColors.amberSoft,
+                  iconColor: PosColors.amber,
+                  label: 'Stok Menipis',
+                  value: '$lowCount produk',
+                  sub: 'Segera jadwalkan restok',
+                  highlightColor: lowCount > 0 ? PosColors.amber : null,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _StockKpiCard(
+                  icon: Icons.error_outline_rounded,
+                  iconBg: PosColors.dangerSoft,
+                  iconColor: PosColors.danger,
+                  label: 'Stok Habis',
+                  value: '$emptyCount produk',
+                  sub: 'Perlu restok segera',
+                  highlightColor: emptyCount > 0 ? PosColors.danger : null,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _StockKpiCard(
+                  icon: Icons.account_balance_wallet_outlined,
+                  iconBg: const Color(0xFFEBF0FF),
+                  iconColor: const Color(0xFF1D4ED8),
+                  label: 'Nilai Persediaan',
+                  value: formatRupiah(totalInventoryValue),
+                  sub: 'Estimasi nilai jual aktif',
+                  highlightColor: PosColors.primary,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+
+          // Main Stock Panel
+          Expanded(
+            child: Container(
+              decoration: BoxDecoration(
+                color: PosColors.surface,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: PosColors.border),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                children: [
+                  // Top Tab & Filter Bar
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                    decoration: const BoxDecoration(
+                      border: Border(bottom: BorderSide(color: PosColors.border)),
+                    ),
+                    child: Row(
+                      children: [
+                        // Sub-view Switcher: Stok Produk vs Riwayat Mutasi
+                        Container(
+                          padding: const EdgeInsets.all(3),
+                          decoration: BoxDecoration(
+                            color: PosColors.surfaceSubtle,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: PosColors.border),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _ViewTabBtn(
+                                label: 'Stok Produk (${all.length})',
+                                active: _tabIndex == 0,
+                                onTap: () => setState(() => _tabIndex = 0),
+                              ),
+                              _ViewTabBtn(
+                                label: 'Riwayat Mutasi (${logs.length})',
+                                active: _tabIndex == 1,
+                                onTap: () => setState(() => _tabIndex = 1),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+
+                        if (_tabIndex == 0) ...[
+                          Expanded(
+                            child: SizedBox(
+                              height: 38,
+                              child: TextField(
+                                controller: _searchCtrl,
+                                onChanged: (v) =>
+                                    setState(() => _searchQuery = v),
+                                style: const TextStyle(fontSize: 13),
+                                decoration: InputDecoration(
+                                  isDense: true,
+                                  prefixIcon: const Icon(
+                                    Icons.search_rounded,
+                                    size: 17,
+                                    color: PosColors.textMuted,
+                                  ),
+                                  hintText: 'Cari produk atau SKU...',
+                                  hintStyle: const TextStyle(
+                                    color: PosColors.textMuted,
+                                    fontSize: 12.5,
+                                  ),
+                                  filled: true,
+                                  fillColor: PosColors.surfaceSubtle,
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 8,
+                                  ),
+                                  enabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(9),
+                                    borderSide: const BorderSide(
+                                      color: PosColors.border,
+                                    ),
+                                  ),
+                                  focusedBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(9),
+                                    borderSide: const BorderSide(
+                                      color: PosColors.primary,
+                                      width: 1.5,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          _StatusPill(
+                            label: 'Semua',
+                            active: _statusFilter == 'all',
+                            onTap: () => setState(() => _statusFilter = 'all'),
+                          ),
+                          const SizedBox(width: 6),
+                          _StatusPill(
+                            label: 'Aman ($safeCount)',
+                            active: _statusFilter == 'safe',
+                            onTap: () => setState(() => _statusFilter = 'safe'),
+                          ),
+                          const SizedBox(width: 6),
+                          _StatusPill(
+                            label: 'Menipis ($lowCount)',
+                            active: _statusFilter == 'low',
+                            accentColor: PosColors.amber,
+                            onTap: () => setState(() => _statusFilter = 'low'),
+                          ),
+                          const SizedBox(width: 6),
+                          _StatusPill(
+                            label: 'Habis ($emptyCount)',
+                            active: _statusFilter == 'empty',
+                            accentColor: PosColors.danger,
+                            onTap: () =>
+                                setState(() => _statusFilter = 'empty'),
+                          ),
+                        ] else ...[
+                          const Spacer(),
+                          if (logs.isNotEmpty)
+                            PosGhostBtn(
+                              label: 'Bersihkan Riwayat',
+                              onTap: widget.controller.clearStockLogs,
+                            ),
+                        ],
+                      ],
+                    ),
+                  ),
+
+                  // Body Content
+                  if (_tabIndex == 0) ...[
+                    // Stock Table Header
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 10,
+                      ),
+                      color: PosColors.surfaceSubtle,
+                      child: const Row(
+                        children: [
+                          Expanded(flex: 4, child: _ColHeader('PRODUK')),
+                          Expanded(flex: 2, child: _ColHeader('KATEGORI')),
+                          Expanded(
+                            flex: 3,
+                            child: _ColHeader('TINGKAT STOK & MINIMUM'),
+                          ),
+                          SizedBox(width: 100, child: _ColHeader('STATUS')),
+                          SizedBox(
+                            width: 204,
+                            child: Align(
+                              alignment: Alignment.centerRight,
+                              child: _ColHeader('AKSI CEPAT'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Divider(height: 1, color: PosColors.border),
+                    Expanded(
+                      child: filtered.isEmpty
+                          ? const Center(
+                              child: Text(
+                                'Tidak ada data stok yang sesuai filter',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                  color: PosColors.textSecondary,
+                                ),
+                              ),
+                            )
+                          : ListView.separated(
+                              itemCount: filtered.length,
+                              separatorBuilder: (_, _) => const Divider(
+                                height: 1,
+                                color: PosColors.border,
+                              ),
+                              itemBuilder: (context, index) {
+                                final p = filtered[index];
+                                return _StockRow(
+                                  product: p,
+                                  onQuickRestock: () => widget.onOpenAdjustStock(
+                                    p,
+                                    StockMutationType.restock,
+                                  ),
+                                  onAdjust: () => widget.onOpenAdjustStock(
+                                    p,
+                                    StockMutationType.opname,
+                                  ),
+                                );
+                              },
+                            ),
+                    ),
+                  ] else ...[
+                    // Mutation Logs Header
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 10,
+                      ),
+                      color: PosColors.surfaceSubtle,
+                      child: const Row(
+                        children: [
+                          SizedBox(width: 120, child: _ColHeader('WAKTU')),
+                          Expanded(flex: 3, child: _ColHeader('PRODUK')),
+                          SizedBox(width: 140, child: _ColHeader('JENIS')),
+                          SizedBox(width: 110, child: _ColHeader('PERUBAHAN')),
+                          SizedBox(width: 100, child: _ColHeader('STOK AKHIR')),
+                          Expanded(flex: 3, child: _ColHeader('CATATAN')),
+                        ],
+                      ),
+                    ),
+                    const Divider(height: 1, color: PosColors.border),
+                    Expanded(
+                      child: logs.isEmpty
+                          ? const Center(
+                              child: Text(
+                                'Belum ada catatan mutasi stok. Coba restok atau transaksi di Kasir.',
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  color: PosColors.textSecondary,
+                                ),
+                              ),
+                            )
+                          : ListView.separated(
+                              itemCount: logs.length,
+                              separatorBuilder: (_, _) => const Divider(
+                                height: 1,
+                                color: PosColors.border,
+                              ),
+                              itemBuilder: (context, index) {
+                                final log = logs[index];
+                                return _MutationLogRow(log: log);
+                              },
+                            ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StockRow extends StatefulWidget {
+  final Product product;
+  final VoidCallback onQuickRestock;
+  final VoidCallback onAdjust;
+
+  const _StockRow({
+    required this.product,
+    required this.onQuickRestock,
+    required this.onAdjust,
+  });
+
+  @override
+  State<_StockRow> createState() => _StockRowState();
+}
+
+class _StockRowState extends State<_StockRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.product;
+    final catStyle = PosTheme.categoryStyle(p.category);
+    final ratio =
+        p.minStock <= 0 ? 1.0 : (p.stock / (p.minStock * 2.5)).clamp(0.0, 1.0);
+
+    Color statusBg;
+    Color statusFg;
+    String statusText;
+
+    switch (p.stockStatus) {
+      case StockStatus.empty:
+        statusBg = PosColors.dangerSoft;
+        statusFg = PosColors.danger;
+        statusText = 'Habis';
+        break;
+      case StockStatus.low:
+        statusBg = PosColors.amberSoft;
+        statusFg = PosColors.amber;
+        statusText = 'Menipis';
+        break;
+      case StockStatus.safe:
+        statusBg = PosColors.primarySoft;
+        statusFg = PosColors.primary;
+        statusText = 'Aman';
+        break;
+    }
+
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: Container(
+        color: _hovered
+            ? PosColors.surfaceHover.withValues(alpha: 0.65)
+            : PosColors.surface,
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+        child: Row(
+          children: [
+            Expanded(
+              flex: 4,
+              child: Row(
+                children: [
+                  ProductAvatar(
+                    name: p.name,
+                    category: p.category,
+                    imageUrl: p.image,
+                    size: 38,
+                    borderRadius: 10,
+                    fontSize: 12.5,
+                  ),
+                  const SizedBox(width: 11),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          p.name,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                            color: PosColors.text,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${p.sku} • ${formatRupiah(p.price)}/${p.unit}',
+                          overflow: TextOverflow.ellipsis,
+                          style: PosTheme.monoStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w500,
+                            color: PosColors.textMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            Expanded(
+              flex: 2,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: catStyle.bg,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    categoryLabelById(p.category),
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: catStyle.fg,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+
+            // Stock Level + Progress Bar
+            Expanded(
+              flex: 3,
+              child: Padding(
+                padding: const EdgeInsets.only(right: 18),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          '${formatCleanDecimal(p.stock)} ${p.unit}',
+                          style: PosTheme.numStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                            color: statusFg,
+                          ),
+                        ),
+                        Text(
+                          'Min ${formatCleanDecimal(p.minStock)} ${p.unit}',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: PosColors.textMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 5),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: LinearProgressIndicator(
+                        value: ratio,
+                        minHeight: 6,
+                        backgroundColor: PosColors.border,
+                        valueColor: AlwaysStoppedAnimation<Color>(statusFg),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+            // Status Badge
+            SizedBox(
+              width: 100,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: statusBg,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    statusText,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: statusFg,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+
+            // Quick Actions
+            SizedBox(
+              width: 204,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  OutlinedButton(
+                    onPressed: widget.onQuickRestock,
+                    style: OutlinedButton.styleFrom(
+                      backgroundColor: PosColors.primarySoft,
+                      foregroundColor: PosColors.primary,
+                      side: const BorderSide(color: PosColors.primaryBorder),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 7,
+                      ),
+                      minimumSize: const Size(0, 32),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                    child: const Text(
+                      '+ Restok',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  OutlinedButton(
+                    onPressed: widget.onAdjust,
+                    style: OutlinedButton.styleFrom(
+                      backgroundColor: PosColors.surface,
+                      foregroundColor: PosColors.text,
+                      side: const BorderSide(color: PosColors.border),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 7,
+                      ),
+                      minimumSize: const Size(0, 32),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                    child: const Text(
+                      'Atur',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MutationLogRow extends StatelessWidget {
+  final StockMutationLog log;
+  const _MutationLogRow({required this.log});
+
+  @override
+  Widget build(BuildContext context) {
+    final isPositive = log.delta > 0;
+    final isNegative = log.delta < 0;
+
+    Color badgeBg;
+    Color badgeFg;
+    switch (log.type) {
+      case StockMutationType.restock:
+        badgeBg = PosColors.primarySoft;
+        badgeFg = PosColors.primary;
+        break;
+      case StockMutationType.shrink:
+        badgeBg = PosColors.dangerSoft;
+        badgeFg = PosColors.danger;
+        break;
+      case StockMutationType.opname:
+        badgeBg = const Color(0xFFEBF0FF);
+        badgeFg = const Color(0xFF1D4ED8);
+        break;
+      case StockMutationType.sale:
+        badgeBg = PosColors.amberSoft;
+        badgeFg = PosColors.amber;
+        break;
+    }
+
+    final deltaPrefix = isPositive ? '+' : '';
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 120,
+            child: Text(
+              formatReceiptDate(log.timestamp),
+              style: PosTheme.monoStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w500,
+                color: PosColors.textSecondary,
+              ),
+            ),
+          ),
+          Expanded(
+            flex: 3,
+            child: Text(
+              log.productName,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: PosColors.text,
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 140,
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: badgeBg,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  log.type.label,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: badgeFg,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 110,
+            child: Text(
+              '$deltaPrefix${formatCleanDecimal(log.delta)} ${log.unit}',
+              style: PosTheme.numStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w800,
+                color: isPositive
+                    ? PosColors.primary
+                    : (isNegative ? PosColors.danger : PosColors.text),
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 100,
+            child: Text(
+              '${formatCleanDecimal(log.afterStock)} ${log.unit}',
+              style: PosTheme.numStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          Expanded(
+            flex: 3,
+            child: Text(
+              log.note,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 12.5,
+                color: PosColors.textSecondary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StockKpiCard extends StatelessWidget {
+  final IconData icon;
+  final Color iconBg;
+  final Color iconColor;
+  final String label;
+  final String value;
+  final String sub;
+  final Color? highlightColor;
+
+  const _StockKpiCard({
+    required this.icon,
+    required this.iconBg,
+    required this.iconColor,
+    required this.label,
+    required this.value,
+    required this.sub,
+    this.highlightColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: PosColors.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: PosColors.border),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: iconBg,
+              borderRadius: BorderRadius.circular(11),
+            ),
+            alignment: Alignment.center,
+            child: Icon(icon, size: 21, color: iconColor),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: PosColors.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  value,
+                  overflow: TextOverflow.ellipsis,
+                  style: PosTheme.numStyle(
+                    fontSize: 17.5,
+                    fontWeight: FontWeight.w800,
+                    color: highlightColor ?? PosColors.text,
+                  ),
+                ),
+                Text(
+                  sub,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: PosColors.textMuted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ViewTabBtn extends StatelessWidget {
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
+  const _ViewTabBtn({
+    required this.label,
+    required this.active,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(7),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 130),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: active ? PosColors.surface : Colors.transparent,
+          borderRadius: BorderRadius.circular(7),
+          boxShadow: active ? PosTheme.shadowSm : null,
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w700,
+            color: active ? PosColors.primary : PosColors.textSecondary,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _StatusPill extends StatelessWidget {
+  final String label;
+  final bool active;
+  final Color? accentColor;
+  final VoidCallback onTap;
+
+  const _StatusPill({
+    required this.label,
+    required this.active,
+    this.accentColor,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final activeBg = accentColor ?? PosColors.primary;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(999),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 130),
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+        decoration: BoxDecoration(
+          color: active ? activeBg : PosColors.surfaceSubtle,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: active ? activeBg : PosColors.border,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            color: active ? Colors.white : PosColors.textSecondary,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ColHeader extends StatelessWidget {
+  final String text;
+  const _ColHeader(this.text);
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      text,
+      style: const TextStyle(
+        fontSize: 11,
+        fontWeight: FontWeight.w700,
+        letterSpacing: 0.4,
+        color: PosColors.textMuted,
+      ),
+    );
+  }
+}

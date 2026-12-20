@@ -1,0 +1,265 @@
+import 'package:material_ui/material_ui.dart';
+import '../../models/pos_models.dart';
+import '../../theme/pos_theme.dart';
+import '../../utils/formatters.dart';
+import 'modal_shell.dart';
+
+class ReceiptModal extends StatelessWidget {
+  final TransactionRecord transaction;
+  final VoidCallback onSimulatePrint;
+
+  const ReceiptModal({
+    super.key,
+    required this.transaction,
+    required this.onSimulatePrint,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final trx = transaction;
+    final mono = PosTheme.monoStyle(
+      fontSize: 12,
+      fontWeight: FontWeight.w500,
+      color: const Color(0xFF111111),
+    );
+    final monoBold = PosTheme.monoStyle(
+      fontSize: 12,
+      fontWeight: FontWeight.w700,
+      color: const Color(0xFF111111),
+    );
+    final monoSub = PosTheme.monoStyle(
+      fontSize: 11.5,
+      fontWeight: FontWeight.w500,
+      color: const Color(0xFF444444),
+    );
+
+    return PosModalShell(
+      maxWidth: 420,
+      bodyBackground: PosColors.receiptBackdrop,
+      titleWidget: const PosModalTitle(
+        title: 'Transaksi Berhasil',
+        subtitle: 'Struk siap dicetak atau mulai transaksi baru',
+      ),
+      body: Center(
+        child: Container(
+          width: 332,
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 20),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(6),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x14000000),
+                blurRadius: 20,
+                offset: Offset(0, 6),
+              ),
+            ],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Store Header
+              Center(
+                child: Image.asset(
+                  'assets/images/logo-bakul-sayur.png',
+                  height: 42,
+                  fit: BoxFit.contain,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Retail Sembako & Sayur Segar',
+                textAlign: TextAlign.center,
+                style: mono,
+              ),
+              Text(
+                'Jl. Pasar Baru No. 18 • Telp 0812-3456-7890',
+                textAlign: TextAlign.center,
+                style: monoSub,
+              ),
+
+              const _DashedReceiptDivider(),
+
+              _ReceiptRow(label: 'No', value: trx.id, style: mono),
+              _ReceiptRow(
+                label: 'Tgl',
+                value: formatReceiptDate(trx.timestamp),
+                style: mono,
+              ),
+              _ReceiptRow(label: 'Kasir', value: trx.cashierName, style: mono),
+              _ReceiptRow(label: 'Shift', value: trx.shiftLabel, style: mono),
+              _ReceiptRow(
+                label: 'Pelanggan',
+                value: trx.customerName,
+                style: mono,
+              ),
+
+              const _DashedReceiptDivider(),
+
+              // Items
+              ...trx.items.map((item) {
+                final qtyDesc = item.isWeighted
+                    ? '${formatCleanDecimal(item.qty)} kg x ${formatRupiah(item.price)}'
+                    : '${item.qty.round()} ${item.unit} x ${formatRupiah(item.price)}';
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(item.name, style: monoBold),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(qtyDesc, style: monoSub),
+                          Text(formatRupiah(item.subtotal), style: monoSub),
+                        ],
+                      ),
+                    ],
+                  ),
+                );
+              }),
+
+              const _DashedReceiptDivider(),
+
+              _ReceiptRow(
+                label: 'Subtotal',
+                value: formatRupiah(trx.subtotal),
+                style: mono,
+              ),
+              if (trx.discountAmount > 0)
+                _ReceiptRow(
+                  label: 'Diskon',
+                  value: '-${formatRupiah(trx.discountAmount)}',
+                  style: mono,
+                ),
+              const SizedBox(height: 2),
+              _ReceiptRow(
+                label: 'TOTAL',
+                value: formatRupiah(trx.total),
+                style: PosTheme.monoStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w800,
+                  color: const Color(0xFF111111),
+                ),
+              ),
+
+              const _DashedReceiptDivider(),
+
+              if (trx.paymentMethod == PaymentMethod.tunai) ...[
+                _ReceiptRow(
+                  label: 'Tunai',
+                  value: formatRupiah(trx.paidAmount),
+                  style: mono,
+                ),
+                _ReceiptRow(
+                  label: 'Kembalian',
+                  value: formatRupiah(trx.changeAmount),
+                  style: mono,
+                ),
+              ] else ...[
+                _ReceiptRow(
+                  label: 'Metode',
+                  value: trx.paymentMethod.label,
+                  style: mono,
+                ),
+                if (trx.reference.isNotEmpty)
+                  _ReceiptRow(
+                    label: 'Ref',
+                    value: trx.reference,
+                    style: mono,
+                  ),
+              ],
+
+              const _DashedReceiptDivider(),
+
+              Text(
+                'Terima kasih sudah berbelanja!',
+                textAlign: TextAlign.center,
+                style: mono,
+              ),
+              Text(
+                'Sayur segar setiap hari',
+                textAlign: TextAlign.center,
+                style: monoSub,
+              ),
+            ],
+          ),
+        ),
+      ),
+      footerActions: [
+        PosSecondaryBtn(
+          label: 'Cetak Struk',
+          icon: Icons.print_outlined,
+          onTap: onSimulatePrint,
+        ),
+        PosPrimaryBtn(
+          label: 'Transaksi Baru',
+          onTap: () => Navigator.of(context).pop(),
+        ),
+      ],
+    );
+  }
+}
+
+class _ReceiptRow extends StatelessWidget {
+  final String label;
+  final String value;
+  final TextStyle style;
+
+  const _ReceiptRow({
+    required this.label,
+    required this.value,
+    required this.style,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 1.5),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(label, style: style),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              overflow: TextOverflow.ellipsis,
+              style: style,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DashedReceiptDivider extends StatelessWidget {
+  const _DashedReceiptDivider();
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          const dashWidth = 4.0;
+          const dashSpace = 3.0;
+          final count =
+              (constraints.maxWidth / (dashWidth + dashSpace)).floor();
+          return Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: List.generate(count, (_) {
+              return Container(
+                width: dashWidth,
+                height: 1,
+                color: const Color(0xFF999999),
+              );
+            }),
+          );
+        },
+      ),
+    );
+  }
+}

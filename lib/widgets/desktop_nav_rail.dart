@@ -1,0 +1,246 @@
+import 'package:material_ui/material_ui.dart';
+import '../models/pos_models.dart';
+import '../theme/pos_theme.dart';
+import '../utils/formatters.dart';
+
+class DesktopNavRail extends StatelessWidget {
+  final AppPage currentPage;
+  final int lowStockCount;
+  final String cashierName;
+  final ShiftInfo activeShift;
+  final ValueChanged<AppPage> onSelectPage;
+  final VoidCallback onOpenScanner;
+  final VoidCallback onToggleShift;
+
+  const DesktopNavRail({
+    super.key,
+    required this.currentPage,
+    required this.lowStockCount,
+    required this.cashierName,
+    required this.activeShift,
+    required this.onSelectPage,
+    required this.onOpenScanner,
+    required this.onToggleShift,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 60,
+      color: PosColors.chrome,
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Column(
+        children: [
+          // Primary Icon-Only Navigation (WhatsApp Desktop Style)
+          _IconNavButton(
+            key: const ValueKey('nav_pos'),
+            icon: Icons.point_of_sale_outlined,
+            activeIcon: Icons.point_of_sale_rounded,
+            tooltip: 'Kasir (Ctrl+1)',
+            active: currentPage == AppPage.pos,
+            onTap: () => onSelectPage(AppPage.pos),
+          ),
+          const SizedBox(height: 6),
+          _IconNavButton(
+            key: const ValueKey('nav_products'),
+            icon: Icons.inventory_2_outlined,
+            activeIcon: Icons.inventory_2_rounded,
+            tooltip: 'Data Produk (Ctrl+2)',
+            active: currentPage == AppPage.products,
+            onTap: () => onSelectPage(AppPage.products),
+          ),
+          const SizedBox(height: 6),
+          _IconNavButton(
+            key: const ValueKey('nav_stock'),
+            icon: Icons.warehouse_outlined,
+            activeIcon: Icons.warehouse_rounded,
+            tooltip: 'Data Stok (Ctrl+3)',
+            badgeCount: lowStockCount,
+            active: currentPage == AppPage.stock,
+            onTap: () => onSelectPage(AppPage.stock),
+          ),
+
+          const SizedBox(height: 12),
+          Container(
+            width: 24,
+            height: 1,
+            color: PosColors.borderStrong.withValues(alpha: 0.7),
+          ),
+          const SizedBox(height: 12),
+
+          _IconNavButton(
+            icon: Icons.qr_code_scanner_rounded,
+            activeIcon: Icons.qr_code_scanner_rounded,
+            tooltip: 'Pengaturan & Tes Scanner',
+            active: false,
+            onTap: onOpenScanner,
+          ),
+
+          const Spacer(),
+
+          // Bottom Cashier Profile Avatar (like WhatsApp Desktop bottom-left avatar)
+          Tooltip(
+            message:
+                'Kasir: $cashierName (${activeShift.shortLabel})\nKlik untuk ganti Shift',
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(
+                onTap: onToggleShift,
+                child: Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: PosColors.primary,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: activeShift.isShift1
+                          ? PosColors.emeraldLive
+                          : PosColors.amber,
+                      width: 2,
+                    ),
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    getInitials(cashierName),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.3,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _IconNavButton extends StatefulWidget {
+  final IconData icon;
+  final IconData activeIcon;
+  final String tooltip;
+  final int badgeCount;
+  final bool active;
+  final VoidCallback onTap;
+
+  const _IconNavButton({
+    super.key,
+    required this.icon,
+    required this.activeIcon,
+    required this.tooltip,
+    this.badgeCount = 0,
+    required this.active,
+    required this.onTap,
+  });
+
+  @override
+  State<_IconNavButton> createState() => _IconNavButtonState();
+}
+
+class _IconNavButtonState extends State<_IconNavButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final active = widget.active;
+
+    return Tooltip(
+      message: widget.tooltip,
+      preferBelow: false,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          onTap: widget.onTap,
+          child: SizedBox(
+            width: 60,
+            height: 44,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                // Left active indicator bar (Windows 11 / WhatsApp Desktop style)
+                Positioned(
+                  left: 3,
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 150),
+                    width: 3.5,
+                    height: active ? 20 : 0,
+                    decoration: BoxDecoration(
+                      color: PosColors.primary,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                ),
+
+                // Circular / Squircle Icon Container
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 140),
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: active
+                        ? PosColors.surface
+                        : (_hovered
+                            ? PosColors.chromeHover
+                            : Colors.transparent),
+                    borderRadius: BorderRadius.circular(12),
+                    border: active
+                        ? Border.all(
+                            color: PosColors.primaryBorder.withValues(alpha: 0.9),
+                          )
+                        : null,
+                    boxShadow: active ? PosTheme.shadowSm : null,
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(
+                    active ? widget.activeIcon : widget.icon,
+                    size: 21,
+                    color: active
+                        ? PosColors.primary
+                        : (_hovered ? PosColors.text : PosColors.textSecondary),
+                  ),
+                ),
+
+                // Corner Alert Badge (like WhatsApp unread count)
+                if (widget.badgeCount > 0)
+                  Positioned(
+                    top: 2,
+                    right: 7,
+                    child: Container(
+                      constraints: const BoxConstraints(
+                        minWidth: 18,
+                        minHeight: 18,
+                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 4.5),
+                      decoration: BoxDecoration(
+                        color: PosColors.primary,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: PosColors.chrome,
+                          width: 2,
+                        ),
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        widget.badgeCount > 99 ? '99+' : '${widget.badgeCount}',
+                        style: PosTheme.numStyle(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
