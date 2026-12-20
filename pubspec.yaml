@@ -1,5 +1,5 @@
 name: bakul_desktop
-description: "Bakul Sayur POS — Aplikasi Kasir Desktop Retail & Sayur Segar (Windows & macOS)."
+description: "Sayur Segar POS - Aplikasi Kasir Desktop Retail & Sayur Segar (Windows & macOS)."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
@@ -59,7 +59,8 @@ flutter:
   uses-material-design: true
 
   assets:
-    - assets/images/logo-bakul-sayur.png
+    - assets/images/logo-sayur-segar.png
+    - assets/images/icon-sayur-segar.png
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

@@ -43,11 +43,23 @@ class _PosTopBarState extends State<PosTopBar>
     _pulseCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1800),
-    )..repeat();
+    );
+    _syncPulse();
+    widget.controller.addListener(_syncPulse);
+  }
+
+  void _syncPulse() {
+    final shouldRun = widget.controller.currentPage == AppPage.pos;
+    if (shouldRun && !_pulseCtrl.isAnimating) {
+      _pulseCtrl.repeat();
+    } else if (!shouldRun && _pulseCtrl.isAnimating) {
+      _pulseCtrl.stop();
+    }
   }
 
   @override
   void dispose() {
+    widget.controller.removeListener(_syncPulse);
     _clockTimer?.cancel();
     _pulseCtrl.dispose();
     super.dispose();
@@ -68,42 +80,40 @@ class _PosTopBarState extends State<PosTopBar>
           final w = constraints.maxWidth;
           final page = ctrl.currentPage;
           final isPos = page == AppPage.pos;
-          final showPageSub = w >= 1180;
           final showClock = w >= 1060;
           final compact = w < 960;
 
           final pageTitle = switch (page) {
-            AppPage.pos => 'Kasir Retail & Sayur Segar',
+            AppPage.pos => '',
             AppPage.products => 'Data Produk',
-            AppPage.stock => 'Data Stok & Inventaris',
+            AppPage.stock => 'Data Stok Toko',
+            AppPage.warehouseRequests => 'Permintaan Barang Gudang',
+            AppPage.warehouseStock => 'Stok Gudang Pusat',
+            AppPage.dailyReport => 'Laporan Transaksi Harian',
           };
 
           return Row(
             children: [
-              // Brand Logo Emblem aligned cleanly above the 60px icon rail
-              SizedBox(
-                width: 48,
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Container(
-                    width: 36,
-                    height: 36,
-                    padding: const EdgeInsets.all(3.5),
-                    decoration: BoxDecoration(
-                      color: PosColors.surface,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: PosColors.primaryBorder),
-                    ),
-                    child: Image.asset(
-                      'assets/images/logo-bakul-sayur.png',
-                      fit: BoxFit.contain,
-                    ),
-                  ),
+              // Full horizontal Kios Sayur Segar Logo
+              Padding(
+                padding: const EdgeInsets.only(left: 2),
+                child: Image.asset(
+                  'assets/images/logo-sayur-segar.png',
+                  height: 36,
+                  fit: BoxFit.contain,
+                  filterQuality: FilterQuality.medium,
                 ),
               ),
+              const SizedBox(width: 14),
+              Container(
+                width: 1,
+                height: 22,
+                color: PosColors.borderStrong,
+              ),
+              const SizedBox(width: 14),
 
-              // Contextual Title
-              if (showPageSub || !isPos) ...[
+              // Contextual Page Title (only on non-POS management pages)
+              if (pageTitle.isNotEmpty) ...[
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 230),
                   child: Text(

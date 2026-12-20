@@ -6,6 +6,7 @@ import '../theme/pos_theme.dart';
 import '../utils/formatters.dart';
 import 'modals/modal_shell.dart';
 import 'product_avatar.dart';
+import 'smooth_scroll_view.dart';
 
 class ProductsPage extends StatefulWidget {
   final PosController controller;
@@ -166,7 +167,7 @@ class _ProductsPageState extends State<ProductsPage> {
                 borderRadius: BorderRadius.circular(16),
                 border: Border.all(color: PosColors.border),
               ),
-              clipBehavior: Clip.antiAlias,
+              clipBehavior: Clip.hardEdge,
               child: Column(
                 children: [
                   // Toolbar Filter Bar
@@ -415,21 +416,25 @@ class _ProductsPageState extends State<ProductsPage> {
                               ],
                             ),
                           )
-                        : ListView.separated(
-                            itemCount: list.length,
-                            separatorBuilder: (_, _) =>
-                                const Divider(height: 1, color: PosColors.border),
-                            itemBuilder: (context, index) {
-                              final p = list[index];
-                              return _ProductTableRow(
-                                product: p,
-                                onToggleActive: () =>
-                                    widget.controller.toggleProductActive(p.id),
-                                onEdit: () => widget.onEditProduct(p),
-                                onAdjustStock: () => widget.onAdjustStock(p),
-                                onDelete: () => _confirmDelete(p),
-                              );
-                            },
+                        : SmoothWheelScroll(
+                            builder: (context, scrollCtrl) => ListView.builder(
+                              controller: scrollCtrl,
+                              itemExtent: 64,
+                              scrollCacheExtent:
+                                  const ScrollCacheExtent.pixels(600),
+                              itemCount: list.length,
+                              itemBuilder: (context, index) {
+                                final p = list[index];
+                                return _ProductTableRow(
+                                  product: p,
+                                  onToggleActive: () => widget.controller
+                                      .toggleProductActive(p.id),
+                                  onEdit: () => widget.onEditProduct(p),
+                                  onAdjustStock: () => widget.onAdjustStock(p),
+                                  onDelete: () => _confirmDelete(p),
+                                );
+                              },
+                            ),
                           ),
                   ),
                 ],
@@ -462,7 +467,13 @@ class _ProductTableRow extends StatefulWidget {
 }
 
 class _ProductTableRowState extends State<_ProductTableRow> {
-  bool _hovered = false;
+  final ValueNotifier<bool> _hovered = ValueNotifier<bool>(false);
+
+  @override
+  void dispose() {
+    _hovered.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -486,124 +497,119 @@ class _ProductTableRowState extends State<_ProductTableRow> {
         break;
     }
 
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: Container(
-        color: _hovered
-            ? PosColors.surfaceHover.withValues(alpha: 0.65)
-            : (p.isActive
-                ? PosColors.surface
-                : PosColors.surfaceSubtle.withValues(alpha: 0.7)),
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
-        child: Opacity(
-          opacity: p.isActive ? 1.0 : 0.6,
-          child: Row(
-            children: [
-              // Product Info
-              Expanded(
-                flex: 4,
-                child: Row(
-                  children: [
-                    ProductAvatar(
-                      name: p.name,
-                      category: p.category,
-                      imageUrl: p.image,
-                      size: 38,
-                      borderRadius: 10,
-                      fontSize: 12.5,
-                    ),
-                    const SizedBox(width: 11),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            p.name,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w700,
-                              color: PosColors.text,
-                            ),
+    final rowContent = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 18),
+      child: Opacity(
+        opacity: p.isActive ? 1.0 : 0.6,
+        child: Row(
+          children: [
+            // Product Info
+            Expanded(
+              flex: 4,
+              child: Row(
+                children: [
+                  ProductAvatar(
+                    name: p.name,
+                    category: p.category,
+                    imageUrl: p.image,
+                    size: 38,
+                    borderRadius: 10,
+                    fontSize: 12.5,
+                  ),
+                  const SizedBox(width: 11),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          p.name,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                            color: PosColors.text,
                           ),
-                          const SizedBox(height: 2),
-                          Text(
-                            '${p.sku} • ${p.barcode}',
-                            overflow: TextOverflow.ellipsis,
-                            style: PosTheme.monoStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w500,
-                              color: PosColors.textMuted,
-                            ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${p.sku} • ${p.barcode}',
+                          overflow: TextOverflow.ellipsis,
+                          style: PosTheme.monoStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w500,
+                            color: PosColors.textMuted,
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
+            ),
 
-              // Category + Sale Type
-              Expanded(
-                flex: 2,
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 9,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: catStyle.bg,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      categoryLabelById(p.category),
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                        color: catStyle.fg,
-                      ),
+            // Category
+            Expanded(
+              flex: 2,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: catStyle.bg,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    categoryLabelById(p.category),
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: catStyle.fg,
                     ),
                   ),
                 ),
               ),
+            ),
 
-              // Price
-              Expanded(
-                flex: 2,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      formatRupiah(p.price),
-                      style: PosTheme.numStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w800,
-                        color: PosColors.primary,
-                      ),
+            // Price
+            Expanded(
+              flex: 2,
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    formatRupiah(p.price),
+                    style: PosTheme.numStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w800,
+                      color: PosColors.primary,
                     ),
-                    Text(
-                      p.isWeighted ? 'Timbangan / ${p.unit}' : 'Per ${p.unit}',
-                      style: const TextStyle(
-                        fontSize: 11,
-                        color: PosColors.textMuted,
-                      ),
+                  ),
+                  Text(
+                    p.isWeighted ? 'Timbangan / ${p.unit}' : 'Per ${p.unit}',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: PosColors.textMuted,
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
+            ),
 
-              // Stock Pill
-              Expanded(
-                flex: 2,
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: InkWell(
+            // Stock Pill
+            Expanded(
+              flex: 2,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
                     onTap: widget.onAdjustStock,
-                    borderRadius: BorderRadius.circular(8),
                     child: Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 9,
@@ -625,71 +631,116 @@ class _ProductTableRowState extends State<_ProductTableRow> {
                   ),
                 ),
               ),
+            ),
 
-              // Active Toggle
-              SizedBox(
-                width: 112,
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 48,
-                      child: Transform.scale(
-                        scale: 0.78,
-                        alignment: Alignment.centerLeft,
-                        child: Switch(
-                          value: p.isActive,
-                          activeThumbColor: PosColors.primary,
-                          onChanged: (_) => widget.onToggleActive(),
-                        ),
-                      ),
-                    ),
-                    Expanded(
-                      child: Text(
-                        p.isActive ? 'Aktif' : 'Off',
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
+            // Lightweight Active Pill Toggle
+            SizedBox(
+              width: 112,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    onTap: widget.onToggleActive,
+                    child: Container(
+                      height: 28,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      decoration: BoxDecoration(
+                        color: p.isActive
+                            ? PosColors.primarySoft
+                            : PosColors.surfaceSubtle,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
                           color: p.isActive
-                              ? PosColors.primary
-                              : PosColors.textMuted,
+                              ? PosColors.primaryBorder
+                              : PosColors.border,
                         ),
                       ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                              color: p.isActive
+                                  ? PosColors.primary
+                                  : PosColors.textMuted,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            p.isActive ? 'Aktif' : 'Nonaktif',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: p.isActive
+                                  ? PosColors.primary
+                                  : PosColors.textMuted,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ],
+                  ),
                 ),
               ),
+            ),
 
-              // Action Buttons
-              SizedBox(
-                width: 122,
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    _RowActionIcon(
-                      icon: Icons.add_box_outlined,
-                      tooltip: 'Atur / Restok',
-                      onTap: widget.onAdjustStock,
-                    ),
-                    const SizedBox(width: 6),
-                    _RowActionIcon(
-                      icon: Icons.edit_outlined,
-                      tooltip: 'Edit produk',
-                      onTap: widget.onEdit,
-                    ),
-                    const SizedBox(width: 6),
-                    _RowActionIcon(
-                      icon: Icons.delete_outline_rounded,
-                      tooltip: 'Hapus produk',
-                      isDanger: true,
-                      onTap: widget.onDelete,
-                    ),
-                  ],
-                ),
+            // Action Buttons
+            SizedBox(
+              width: 122,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  _RowActionIcon(
+                    icon: Icons.add_box_outlined,
+                    tooltip: 'Atur / Restok',
+                    onTap: widget.onAdjustStock,
+                  ),
+                  const SizedBox(width: 6),
+                  _RowActionIcon(
+                    icon: Icons.edit_outlined,
+                    tooltip: 'Edit produk',
+                    onTap: widget.onEdit,
+                  ),
+                  const SizedBox(width: 6),
+                  _RowActionIcon(
+                    icon: Icons.delete_outline_rounded,
+                    tooltip: 'Hapus produk',
+                    isDanger: true,
+                    onTap: widget.onDelete,
+                  ),
+                ],
               ),
-            ],
-          ),
+            ),
+          ],
         ),
+      ),
+    );
+
+    return MouseRegion(
+      onEnter: (_) => _hovered.value = true,
+      onExit: (_) => _hovered.value = false,
+      child: ValueListenableBuilder<bool>(
+        valueListenable: _hovered,
+        child: rowContent,
+        builder: (_, isHovered, child) {
+          return DecoratedBox(
+            decoration: BoxDecoration(
+              color: isHovered
+                  ? PosColors.surfaceHover.withValues(alpha: 0.65)
+                  : (p.isActive
+                      ? PosColors.surface
+                      : PosColors.surfaceSubtle.withValues(alpha: 0.7)),
+              border: const Border(
+                bottom: BorderSide(color: PosColors.border, width: 1),
+              ),
+            ),
+            child: child,
+          );
+        },
       ),
     );
   }

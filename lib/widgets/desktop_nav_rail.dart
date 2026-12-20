@@ -6,20 +6,26 @@ import '../utils/formatters.dart';
 class DesktopNavRail extends StatelessWidget {
   final AppPage currentPage;
   final int lowStockCount;
+  final int activeRequestCount;
   final String cashierName;
   final ShiftInfo activeShift;
+  final String shortcutsKeyLabel;
   final ValueChanged<AppPage> onSelectPage;
   final VoidCallback onOpenScanner;
+  final VoidCallback onOpenShortcuts;
   final VoidCallback onToggleShift;
 
   const DesktopNavRail({
     super.key,
     required this.currentPage,
     required this.lowStockCount,
+    required this.activeRequestCount,
     required this.cashierName,
     required this.activeShift,
+    required this.shortcutsKeyLabel,
     required this.onSelectPage,
     required this.onOpenScanner,
+    required this.onOpenShortcuts,
     required this.onToggleShift,
   });
 
@@ -31,7 +37,7 @@ class DesktopNavRail extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Column(
         children: [
-          // Primary Icon-Only Navigation (WhatsApp Desktop Style)
+          // Group 1: Operasional Kasir & Toko
           _IconNavButton(
             key: const ValueKey('nav_pos'),
             icon: Icons.point_of_sale_outlined,
@@ -40,7 +46,7 @@ class DesktopNavRail extends StatelessWidget {
             active: currentPage == AppPage.pos,
             onTap: () => onSelectPage(AppPage.pos),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 5),
           _IconNavButton(
             key: const ValueKey('nav_products'),
             icon: Icons.inventory_2_outlined,
@@ -49,24 +55,63 @@ class DesktopNavRail extends StatelessWidget {
             active: currentPage == AppPage.products,
             onTap: () => onSelectPage(AppPage.products),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 5),
           _IconNavButton(
             key: const ValueKey('nav_stock'),
-            icon: Icons.warehouse_outlined,
-            activeIcon: Icons.warehouse_rounded,
-            tooltip: 'Data Stok (Ctrl+3)',
+            icon: Icons.storefront_outlined,
+            activeIcon: Icons.storefront_rounded,
+            tooltip: 'Data Stok Toko (Ctrl+3)',
             badgeCount: lowStockCount,
+            badgeColor: PosColors.amber,
             active: currentPage == AppPage.stock,
             onTap: () => onSelectPage(AppPage.stock),
           ),
 
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           Container(
             width: 24,
             height: 1,
             color: PosColors.borderStrong.withValues(alpha: 0.7),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
+
+          // Group 2: Gudang & Laporan Harian
+          _IconNavButton(
+            key: const ValueKey('nav_warehouse_requests'),
+            icon: Icons.local_shipping_outlined,
+            activeIcon: Icons.local_shipping_rounded,
+            tooltip: 'Permintaan Barang ke Gudang (Ctrl+4)',
+            badgeCount: activeRequestCount,
+            badgeColor: PosColors.primary,
+            active: currentPage == AppPage.warehouseRequests,
+            onTap: () => onSelectPage(AppPage.warehouseRequests),
+          ),
+          const SizedBox(height: 5),
+          _IconNavButton(
+            key: const ValueKey('nav_warehouse_stock'),
+            icon: Icons.warehouse_outlined,
+            activeIcon: Icons.warehouse_rounded,
+            tooltip: 'Stok Gudang Pusat (Ctrl+5)',
+            active: currentPage == AppPage.warehouseStock,
+            onTap: () => onSelectPage(AppPage.warehouseStock),
+          ),
+          const SizedBox(height: 5),
+          _IconNavButton(
+            key: const ValueKey('nav_daily_report'),
+            icon: Icons.analytics_outlined,
+            activeIcon: Icons.analytics_rounded,
+            tooltip: 'Laporan Transaksi Harian (Ctrl+6)',
+            active: currentPage == AppPage.dailyReport,
+            onTap: () => onSelectPage(AppPage.dailyReport),
+          ),
+
+          const SizedBox(height: 10),
+          Container(
+            width: 24,
+            height: 1,
+            color: PosColors.borderStrong.withValues(alpha: 0.7),
+          ),
+          const SizedBox(height: 10),
 
           _IconNavButton(
             icon: Icons.qr_code_scanner_rounded,
@@ -77,6 +122,18 @@ class DesktopNavRail extends StatelessWidget {
           ),
 
           const Spacer(),
+
+          // Help / Customize Keyboard Shortcuts Icon right above Profile Avatar
+          _IconNavButton(
+            key: const ValueKey('nav_shortcuts'),
+            icon: Icons.help_outline_rounded,
+            activeIcon: Icons.help_rounded,
+            tooltip: 'Atur Pintasan Keyboard POS ($shortcutsKeyLabel)',
+            active: false,
+            onTap: onOpenShortcuts,
+          ),
+
+          const SizedBox(height: 8),
 
           // Bottom Cashier Profile Avatar (like WhatsApp Desktop bottom-left avatar)
           Tooltip(
@@ -124,6 +181,7 @@ class _IconNavButton extends StatefulWidget {
   final IconData activeIcon;
   final String tooltip;
   final int badgeCount;
+  final Color badgeColor;
   final bool active;
   final VoidCallback onTap;
 
@@ -133,6 +191,7 @@ class _IconNavButton extends StatefulWidget {
     required this.activeIcon,
     required this.tooltip,
     this.badgeCount = 0,
+    this.badgeColor = PosColors.primary,
     required this.active,
     required this.onTap,
   });
@@ -218,7 +277,7 @@ class _IconNavButtonState extends State<_IconNavButton> {
                       ),
                       padding: const EdgeInsets.symmetric(horizontal: 4.5),
                       decoration: BoxDecoration(
-                        color: PosColors.primary,
+                        color: widget.badgeColor,
                         borderRadius: BorderRadius.circular(999),
                         border: Border.all(
                           color: PosColors.chrome,

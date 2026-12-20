@@ -5,10 +5,10 @@
 // 'flutter create' template.
 
 // The application's name. By default this is also the title of the Flutter window.
-PRODUCT_NAME = bakul_desktop
+PRODUCT_NAME = Sayur Segar POS
 
 // The application's bundle identifier
-PRODUCT_BUNDLE_IDENTIFIER = com.bakulsayur.bakulDesktop
+PRODUCT_BUNDLE_IDENTIFIER = com.sayursegar.posDesktop
 
 // The copyright displayed in application information
-PRODUCT_COPYRIGHT = Copyright © 2026 com.bakulsayur. All rights reserved.
+PRODUCT_COPYRIGHT = Copyright © 2026 Sayur Segar. All rights reserved.

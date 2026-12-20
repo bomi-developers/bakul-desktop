@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import '../data/default_products.dart';
 import '../models/pos_models.dart';
+import '../models/shortcut_config.dart';
 import '../utils/formatters.dart';
 
 enum ScannerFlashState { idle, success, error }
@@ -13,18 +14,26 @@ class PosController extends ChangeNotifier {
     _products = List<Product>.from(kDefaultProducts);
     _transactions = createDemoTransactions();
     _stockLogs = createDemoStockLogs();
+    _warehouseRequests = createDemoWarehouseRequests();
+    _shortcuts = Map<PosShortcutAction, ShortcutCombo>.from(_defaultShortcuts);
     _trxCounter = _transactions.length + 1;
+    _requestCounter = _warehouseRequests.length + 1;
   }
 
   late List<Product> _products;
   late List<TransactionRecord> _transactions;
   late List<StockMutationLog> _stockLogs;
+  late List<WarehouseRequest> _warehouseRequests;
+  final Map<PosShortcutAction, ShortcutCombo> _defaultShortcuts =
+      createDefaultShortcuts();
+  late Map<PosShortcutAction, ShortcutCombo> _shortcuts;
   final List<HeldOrder> _heldOrders = [];
   final List<CartItem> _cart = [];
   final List<PosToastMessage> _toasts = [];
 
   AppPage _currentPage = AppPage.pos;
   bool _sidebarExpanded = false;
+  int _requestCounter = 1;
 
   int _trxCounter = 1;
   int _toastSeq = 0;
@@ -35,6 +44,8 @@ class PosController extends ChangeNotifier {
   bool _scanBeepEnabled = true;
   String _lastScannedCode = '';
   String? _lastAddedProductId;
+  int _selectedProductIndex = 0;
+  String? _selectedCartProductId;
   ScannerFlashState _scannerFlash = ScannerFlashState.idle;
   String _customerName = '';
   DiscountState _discount = const DiscountState();
@@ -48,6 +59,8 @@ class PosController extends ChangeNotifier {
   List<Product> get products => List.unmodifiable(_products);
   List<TransactionRecord> get transactions => List.unmodifiable(_transactions);
   List<StockMutationLog> get stockLogs => List.unmodifiable(_stockLogs);
+  List<WarehouseRequest> get warehouseRequests =>
+      List.unmodifiable(_warehouseRequests);
   List<HeldOrder> get heldOrders => List.unmodifiable(_heldOrders);
   List<CartItem> get cart => List.unmodifiable(_cart);
   List<PosToastMessage> get toasts => List.unmodifiable(_toasts);
@@ -57,6 +70,10 @@ class PosController extends ChangeNotifier {
 
   int get lowStockAlertCount => _products
       .where((p) => p.isActive && p.stockStatus != StockStatus.safe)
+      .length;
+
+  int get activeWarehouseRequestCount => _warehouseRequests
+      .where((r) => r.status != RequestStatus.received)
       .length;
 
   void setPage(AppPage page) {
@@ -78,6 +95,8 @@ class PosController extends ChangeNotifier {
   bool get scanBeepEnabled => _scanBeepEnabled;
   String get lastScannedCode => _lastScannedCode;
   String? get lastAddedProductId => _lastAddedProductId;
+  int get selectedProductIndex => _selectedProductIndex;
+  String? get selectedCartProductId => _selectedCartProductId;
   ScannerFlashState get scannerFlash => _scannerFlash;
   String get customerName => _customerName;
   DiscountState get discount => _discount;
@@ -148,22 +167,159 @@ class PosController extends ChangeNotifier {
     showToast('Beralih ke ${activeShift.fullLabel} • Kasir ${activeShift.defaultCashier}');
   }
 
+  // Customizable keyboard shortcuts
+  ShortcutCombo shortcutFor(PosShortcutAction action) =>
+      _shortcuts[action] ?? _defaultShortcuts[action]!;
+
+  String shortcutLabel(PosShortcutAction action) =>
+      shortcutFor(action).displayLabel;
+
+  bool isShortcutCustomized(PosShortcutAction action) =>
+      !shortcutFor(action).sameBinding(_defaultShortcuts[action]!);
+
+  int get customizedShortcutCount =>
+      PosShortcutAction.values.where(isShortcutCustomized).length;
+
+  PosShortcutAction? findShortcutConflict(
+    PosShortcutAction target,
+    ShortcutCombo combo,
+  ) {
+    for (final entry in _shortcuts.entries) {
+      if (entry.key != target && entry.value.sameBinding(combo)) {
+        return entry.key;
+      }
+    }
+    return null;
+  }
+
+  String? updateShortcut(PosShortcutAction action, ShortcutCombo combo) {
+    final conflict = findShortcutConflict(action, combo);
+    if (conflict != null) {
+      return 'Tombol "${combo.displayLabel}" sudah dipakai untuk "${conflict.label}"';
+    }
+    _shortcuts[action] = combo;
+    notifyListeners();
+    showToast('Shortcut "${action.label}" diubah ke ${combo.displayLabel}');
+    return null;
+  }
+
+  void resetShortcut(PosShortcutAction action) {
+    final def = _defaultShortcuts[action]!;
+    _shortcuts[action] = def;
+    notifyListeners();
+    showToast('Shortcut "${action.label}" dikembalikan ke ${def.displayLabel}');
+  }
+
+  void resetAllShortcuts() {
+    _shortcuts = Map<PosShortcutAction, ShortcutCombo>.from(_defaultShortcuts);
+    notifyListeners();
+    showToast('Semua pintasan keyboard dikembalikan ke default');
+  }
+
+  // Catalog keyboard selection
+  Product? get selectedCatalogProduct {
+    final list = filteredProducts;
+    if (list.isEmpty) return null;
+    final idx = _selectedProductIndex.clamp(0, list.length - 1);
+    return list[idx];
+  }
+
+  void setSelectedProductIndex(int index) {
+    final list = filteredProducts;
+    if (list.isEmpty) {
+      _selectedProductIndex = 0;
+      return;
+    }
+    final clamped = index.clamp(0, list.length - 1);
+    if (_selectedProductIndex == clamped) return;
+    _selectedProductIndex = clamped;
+    notifyListeners();
+  }
+
+  void moveCatalogSelection(int delta) {
+    final list = filteredProducts;
+    if (list.isEmpty) return;
+    final current = _selectedProductIndex.clamp(0, list.length - 1);
+    final next = (current + delta).clamp(0, list.length - 1);
+    if (next != _selectedProductIndex) {
+      _selectedProductIndex = next;
+      notifyListeners();
+    }
+  }
+
+  // Cart keyboard selection
+  CartItem? get selectedCartItem {
+    if (_cart.isEmpty) return null;
+    if (_selectedCartProductId != null) {
+      for (final item in _cart) {
+        if (item.productId == _selectedCartProductId) return item;
+      }
+    }
+    return _cart.last;
+  }
+
+  void selectCartProduct(String productId) {
+    if (_selectedCartProductId == productId) return;
+    _selectedCartProductId = productId;
+    notifyListeners();
+  }
+
+  void moveCartSelection(int delta) {
+    if (_cart.isEmpty) return;
+    final currentIdx = _cart.indexWhere(
+      (c) => c.productId == selectedCartItem?.productId,
+    );
+    final base = currentIdx == -1 ? _cart.length - 1 : currentIdx;
+    final next = (base + delta).clamp(0, _cart.length - 1);
+    _selectedCartProductId = _cart[next].productId;
+    notifyListeners();
+  }
+
+  void stepSelectedCartItem(int sign) {
+    final item = selectedCartItem;
+    if (item == null) return;
+    if (item.isWeighted) {
+      adjustWeightQty(item.productId, sign > 0 ? 0.25 : -0.25);
+    } else {
+      adjustUnitQty(item.productId, sign > 0 ? 1 : -1);
+    }
+  }
+
+  void removeSelectedCartItem() {
+    final item = selectedCartItem;
+    if (item == null) return;
+    removeCartItem(item.productId);
+  }
+
+  void toggleDiscountMode() {
+    if (!_discount.enabled) {
+      enableDiscount();
+      return;
+    }
+    setDiscountMode(
+      _discount.mode == DiscountMode.rp ? DiscountMode.pct : DiscountMode.rp,
+    );
+  }
+
   // Catalog filters
   void setCategory(String categoryId) {
     if (_activeCategory == categoryId) return;
     _activeCategory = categoryId;
+    _selectedProductIndex = 0;
     notifyListeners();
   }
 
   void setSearchQuery(String query) {
     if (_searchQuery == query) return;
     _searchQuery = query;
+    _selectedProductIndex = 0;
     notifyListeners();
   }
 
   void setWeightedOnly(bool value) {
     if (_weightedOnly == value) return;
     _weightedOnly = value;
+    _selectedProductIndex = 0;
     notifyListeners();
   }
 
@@ -171,6 +327,7 @@ class PosController extends ChangeNotifier {
     _activeCategory = 'all';
     _searchQuery = '';
     _weightedOnly = false;
+    _selectedProductIndex = 0;
     notifyListeners();
   }
 
@@ -252,6 +409,7 @@ class PosController extends ChangeNotifier {
       );
     }
 
+    _selectedCartProductId = product.id;
     _triggerCartHighlight(product.id);
     notifyListeners();
 
@@ -326,11 +484,15 @@ class PosController extends ChangeNotifier {
 
   void removeCartItem(String productId) {
     _cart.removeWhere((c) => c.productId == productId);
+    if (_selectedCartProductId == productId) {
+      _selectedCartProductId = _cart.isNotEmpty ? _cart.last.productId : null;
+    }
     notifyListeners();
   }
 
   void resetCurrentCart({bool silent = true}) {
     _cart.clear();
+    _selectedCartProductId = null;
     _customerName = '';
     _discount = const DiscountState();
     notifyListeners();
@@ -686,6 +848,112 @@ class PosController extends ChangeNotifier {
     _stockLogs.clear();
     notifyListeners();
     showToast('Riwayat mutasi stok dibersihkan');
+  }
+
+  // Warehouse Request & Warehouse Stock Actions (in-memory)
+  void createWarehouseRequest({
+    required List<WarehouseRequestItem> items,
+    required RequestPriority priority,
+    String note = '',
+  }) {
+    if (items.isEmpty) return;
+    final code = '#REQ-${_requestCounter.toString().padLeft(3, '0')}';
+    _requestCounter += 1;
+
+    _warehouseRequests.insert(
+      0,
+      WarehouseRequest(
+        id: code,
+        createdAt: DateTime.now(),
+        requestedBy: cashierName,
+        priority: priority,
+        status: RequestStatus.pending,
+        items: List<WarehouseRequestItem>.from(items),
+        note: note.trim().isEmpty
+            ? 'Permintaan pengisian stok toko dari $cashierName'
+            : note.trim(),
+      ),
+    );
+    notifyListeners();
+    showToast('Permintaan $code (${items.length} item) dikirim ke gudang');
+  }
+
+  void markRequestShipped(String requestId) {
+    final idx = _warehouseRequests.indexWhere((r) => r.id == requestId);
+    if (idx == -1) return;
+    final req = _warehouseRequests[idx];
+    _warehouseRequests[idx] = req.copyWith(status: RequestStatus.shipped);
+    notifyListeners();
+    showToast('Permintaan ${req.id} berstatus Dalam Pengiriman');
+  }
+
+  void receiveWarehouseRequest(String requestId) {
+    final idx = _warehouseRequests.indexWhere((r) => r.id == requestId);
+    if (idx == -1) return;
+    final req = _warehouseRequests[idx];
+    if (req.status == RequestStatus.received) return;
+
+    _warehouseRequests[idx] = req.copyWith(status: RequestStatus.received);
+
+    // Apply received goods: store stock increases, warehouse stock decreases
+    for (final item in req.items) {
+      final pIdx = _products.indexWhere((p) => p.id == item.productId);
+      if (pIdx != -1) {
+        final prod = _products[pIdx];
+        final nextStoreStock = double.parse(
+          (prod.stock + item.qty).toStringAsFixed(3),
+        );
+        final nextWarehouseStock = double.parse(
+          (prod.warehouseStock - item.qty)
+              .clamp(0, 999999)
+              .toStringAsFixed(3),
+        );
+        _products[pIdx] = prod.copyWith(
+          stock: nextStoreStock,
+          warehouseStock: nextWarehouseStock,
+        );
+        _stockLogs.insert(
+          0,
+          StockMutationLog(
+            id: 'LOG-${DateTime.now().millisecondsSinceEpoch}-${prod.id}',
+            timestamp: DateTime.now(),
+            productId: prod.id,
+            productName: prod.name,
+            unit: prod.unit,
+            isWeighted: prod.isWeighted,
+            type: StockMutationType.restock,
+            delta: item.qty,
+            afterStock: nextStoreStock,
+            note: 'Diterima dari Gudang (${req.id})',
+          ),
+        );
+      }
+    }
+
+    notifyListeners();
+    showToast('${req.id} diterima! Stok toko bertambah otomatis');
+  }
+
+  void cancelWarehouseRequest(String requestId) {
+    final idx = _warehouseRequests.indexWhere((r) => r.id == requestId);
+    if (idx == -1) return;
+    final removed = _warehouseRequests.removeAt(idx);
+    notifyListeners();
+    showToast('Permintaan ${removed.id} dibatalkan');
+  }
+
+  void addWarehouseStock(String productId, double delta) {
+    final idx = _products.indexWhere((p) => p.id == productId);
+    if (idx == -1) return;
+    final prod = _products[idx];
+    final nextWh = double.parse(
+      (prod.warehouseStock + delta).clamp(0, 999999).toStringAsFixed(3),
+    );
+    _products[idx] = prod.copyWith(warehouseStock: nextWh);
+    notifyListeners();
+    showToast(
+      'Stok gudang "${prod.name}" diperbarui: ${formatCleanDecimal(nextWh)} ${prod.unit}',
+    );
   }
 
   // Toast notifications

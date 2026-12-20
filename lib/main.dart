@@ -4,11 +4,11 @@ import 'theme/pos_theme.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const BakulSayurPosApp());
+  runApp(const SayurSegarPosApp());
 }
 
-class BakulSayurPosApp extends StatelessWidget {
-  const BakulSayurPosApp({super.key});
+class SayurSegarPosApp extends StatelessWidget {
+  const SayurSegarPosApp({super.key});
 
   @override
   Widget build(BuildContext context) {

@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "com.bakulsayur" "\0"
-            VALUE "FileDescription", "bakul_desktop" "\0"
+            VALUE "CompanyName", "Sayur Segar" "\0"
+            VALUE "FileDescription", "Sayur Segar POS - Kasir Retail" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "bakul_desktop" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 com.bakulsayur. All rights reserved." "\0"
-            VALUE "OriginalFilename", "bakul_desktop.exe" "\0"
-            VALUE "ProductName", "bakul_desktop" "\0"
+            VALUE "InternalName", "sayur_segar_pos" "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 Sayur Segar - Powered By BomiDev. All rights reserved." "\0"
+            VALUE "OriginalFilename", "sayur_segar_pos.exe" "\0"
+            VALUE "ProductName", "Sayur Segar POS" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

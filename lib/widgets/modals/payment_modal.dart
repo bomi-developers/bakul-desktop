@@ -100,7 +100,46 @@ class _PaymentModalState extends State<PaymentModal> {
         _method != PaymentMethod.tunai || cashReceived >= total;
     final suggestions = _buildQuickCashSuggestions(total);
 
-    return PosModalShell(
+    return CallbackShortcuts(
+      bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.digit1, alt: true): () {
+          setState(() => _method = PaymentMethod.tunai);
+          ctrl.setPaymentMethod(PaymentMethod.tunai);
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            _cashFocus.requestFocus();
+          });
+        },
+        const SingleActivator(LogicalKeyboardKey.digit2, alt: true): () {
+          setState(() => _method = PaymentMethod.qris);
+          ctrl.setPaymentMethod(PaymentMethod.qris);
+        },
+        const SingleActivator(LogicalKeyboardKey.digit3, alt: true): () {
+          setState(() => _method = PaymentMethod.transfer);
+          ctrl.setPaymentMethod(PaymentMethod.transfer);
+        },
+        const SingleActivator(LogicalKeyboardKey.f1): () {
+          if (_method == PaymentMethod.tunai) {
+            setState(() => _cashCtrl.text = total.toString());
+          }
+        },
+        const SingleActivator(LogicalKeyboardKey.keyP, alt: true): () {
+          if (_method == PaymentMethod.tunai) {
+            setState(() => _cashCtrl.text = total.toString());
+          }
+        },
+        const SingleActivator(LogicalKeyboardKey.f2): () {
+          if (canComplete) _complete();
+        },
+        const SingleActivator(LogicalKeyboardKey.enter, control: true): () {
+          if (canComplete) _complete();
+        },
+        const SingleActivator(LogicalKeyboardKey.enter): () {
+          if (canComplete) _complete();
+        },
+      },
+      child: Focus(
+        autofocus: true,
+        child: PosModalShell(
       maxWidth: 520,
       titleWidget: PosModalTitle(
         title: 'Pembayaran',
@@ -316,7 +355,7 @@ class _PaymentModalState extends State<PaymentModal> {
                       borderRadius: BorderRadius.circular(999),
                     ),
                     child: const Text(
-                      'QRIS • BAKUL SAYUR',
+                      'QRIS • SAYUR SEGAR',
                       style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w800,
@@ -383,7 +422,7 @@ class _PaymentModalState extends State<PaymentModal> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Rekening Toko Bakul Sayur',
+                    'Rekening Toko Sayur Segar',
                     style: TextStyle(
                       fontSize: 13.5,
                       fontWeight: FontWeight.w800,
@@ -442,14 +481,16 @@ class _PaymentModalState extends State<PaymentModal> {
       ),
       footerActions: [
         PosGhostBtn(
-          label: 'Kembali',
+          label: 'Kembali (Esc)',
           onTap: () => Navigator.of(context).pop(),
         ),
         PosPrimaryBtn(
-          label: 'Selesaikan & Cetak Struk',
+          label: 'Selesaikan & Cetak Struk (F2)',
           onTap: canComplete ? _complete : null,
         ),
       ],
+      ),
+      ),
     );
   }
 }

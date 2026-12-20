@@ -38,18 +38,20 @@ class ProductAvatar extends StatelessWidget {
               : PosColors.text.withValues(alpha: 0.06),
         ),
       ),
-      clipBehavior: Clip.antiAlias,
       alignment: Alignment.center,
       child: hasImage
-          ? Image.network(
-              imageUrl.trim(),
-              width: size,
-              height: size,
-              fit: BoxFit.cover,
-              errorBuilder: (_, _, _) => _Monogram(
-                initials: initials,
-                color: style.fg,
-                fontSize: fontSize,
+          ? ClipRRect(
+              borderRadius: BorderRadius.circular(borderRadius - 1),
+              child: Image.network(
+                imageUrl.trim(),
+                width: size,
+                height: size,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => _Monogram(
+                  initials: initials,
+                  color: style.fg,
+                  fontSize: fontSize,
+                ),
               ),
             )
           : _Monogram(

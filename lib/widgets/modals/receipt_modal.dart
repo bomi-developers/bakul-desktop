@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import '../../models/pos_models.dart';
 import '../../theme/pos_theme.dart';
 import '../../utils/formatters.dart';
@@ -33,7 +34,19 @@ class ReceiptModal extends StatelessWidget {
       color: const Color(0xFF444444),
     );
 
-    return PosModalShell(
+    return CallbackShortcuts(
+      bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.keyP, control: true):
+            onSimulatePrint,
+        const SingleActivator(LogicalKeyboardKey.keyP): onSimulatePrint,
+        const SingleActivator(LogicalKeyboardKey.enter): () =>
+            Navigator.of(context).pop(),
+        const SingleActivator(LogicalKeyboardKey.space): () =>
+            Navigator.of(context).pop(),
+      },
+      child: Focus(
+        autofocus: true,
+        child: PosModalShell(
       maxWidth: 420,
       bodyBackground: PosColors.receiptBackdrop,
       titleWidget: const PosModalTitle(
@@ -61,8 +74,8 @@ class ReceiptModal extends StatelessWidget {
               // Store Header
               Center(
                 child: Image.asset(
-                  'assets/images/logo-bakul-sayur.png',
-                  height: 42,
+                  'assets/images/logo-sayur-segar.png',
+                  height: 46,
                   fit: BoxFit.contain,
                 ),
               ),
@@ -188,15 +201,17 @@ class ReceiptModal extends StatelessWidget {
       ),
       footerActions: [
         PosSecondaryBtn(
-          label: 'Cetak Struk',
+          label: 'Cetak Struk (P)',
           icon: Icons.print_outlined,
           onTap: onSimulatePrint,
         ),
         PosPrimaryBtn(
-          label: 'Transaksi Baru',
+          label: 'Transaksi Baru (Enter)',
           onTap: () => Navigator.of(context).pop(),
         ),
       ],
+      ),
+      ),
     );
   }
 }

@@ -146,7 +146,16 @@ class _WeightModalState extends State<WeightModal> {
     final res = _compute();
     final valid = res.kg > 0 && res.subtotal > 0;
 
-    return PosModalShell(
+    return CallbackShortcuts(
+      bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.digit1, alt: true): () =>
+            _switchMode(WeightInputMode.kg),
+        const SingleActivator(LogicalKeyboardKey.digit2, alt: true): () =>
+            _switchMode(WeightInputMode.gram),
+        const SingleActivator(LogicalKeyboardKey.digit3, alt: true): () =>
+            _switchMode(WeightInputMode.nominal),
+      },
+      child: PosModalShell(
       maxWidth: 450,
       titleWidget: Row(
         children: [
@@ -323,14 +332,15 @@ class _WeightModalState extends State<WeightModal> {
       ),
       footerActions: [
         PosGhostBtn(
-          label: 'Batal',
+          label: 'Batal (Esc)',
           onTap: () => Navigator.of(context).pop(),
         ),
         PosPrimaryBtn(
-          label: 'Simpan Berat',
+          label: 'Simpan Berat (Enter)',
           onTap: valid ? _confirm : null,
         ),
       ],
+      ),
     );
   }
 }

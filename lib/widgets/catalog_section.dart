@@ -5,8 +5,9 @@ import '../state/pos_controller.dart';
 import '../theme/pos_theme.dart';
 import 'product_card.dart';
 import 'search_hero_bar.dart';
+import 'smooth_scroll_view.dart';
 
-class CatalogSection extends StatelessWidget {
+class CatalogSection extends StatefulWidget {
   final PosController controller;
   final TextEditingController searchController;
   final FocusNode searchFocusNode;
@@ -14,6 +15,7 @@ class CatalogSection extends StatelessWidget {
   final ValueChanged<Product> onProductTap;
   final ValueChanged<Product> onOpenWeightModal;
   final ValueChanged<Product> onEditProduct;
+  final ValueChanged<int>? onGridColumnsChanged;
 
   const CatalogSection({
     super.key,
@@ -24,10 +26,93 @@ class CatalogSection extends StatelessWidget {
     required this.onProductTap,
     required this.onOpenWeightModal,
     required this.onEditProduct,
+    this.onGridColumnsChanged,
   });
 
   @override
+  State<CatalogSection> createState() => _CatalogSectionState();
+}
+
+class _CatalogSectionState extends State<CatalogSection> {
+  static const double _topPad = 8.0;
+  static const double _cardExtent = 184.0;
+  static const double _rowGap = 12.0;
+  static const double _rowStride = _cardExtent + _rowGap;
+
+  final SmoothDesktopScrollController _gridScrollCtrl =
+      SmoothDesktopScrollController();
+  int _lastCols = 5;
+  int _lastSelectedIndex = -1;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastSelectedIndex = widget.controller.selectedProductIndex;
+    widget.controller.addListener(_onControllerChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant CatalogSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_onControllerChanged);
+      widget.controller.addListener(_onControllerChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onControllerChanged);
+    _gridScrollCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onControllerChanged() {
+    final nextIdx = widget.controller.selectedProductIndex;
+    if (nextIdx != _lastSelectedIndex) {
+      _lastSelectedIndex = nextIdx;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _ensureSelectedVisible(nextIdx);
+      });
+    }
+  }
+
+  void _ensureSelectedVisible(int index) {
+    if (!mounted || !_gridScrollCtrl.hasClients) return;
+    final count = widget.controller.filteredProducts.length;
+    if (count == 0) return;
+
+    final safeIdx = index.clamp(0, count - 1);
+    final row = safeIdx ~/ _lastCols;
+    final itemTop = _topPad + row * _rowStride;
+    final itemBottom = itemTop + _cardExtent;
+
+    final pos = _gridScrollCtrl.position;
+    final viewportTop = pos.pixels;
+    final viewportBottom = pos.pixels + pos.viewportDimension;
+    const margin = 16.0;
+
+    double? target;
+    if (itemBottom + margin > viewportBottom) {
+      target = (itemBottom + margin - pos.viewportDimension)
+          .clamp(pos.minScrollExtent, pos.maxScrollExtent);
+    } else if (itemTop - margin < viewportTop) {
+      target = (itemTop - margin)
+          .clamp(pos.minScrollExtent, pos.maxScrollExtent);
+    }
+
+    if (target != null && (target - pos.pixels).abs() > 1.0) {
+      _gridScrollCtrl.animateTo(
+        target,
+        duration: const Duration(milliseconds: 140),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final controller = widget.controller;
     final products = controller.filteredProducts;
 
     return Padding(
@@ -37,14 +122,14 @@ class CatalogSection extends StatelessWidget {
         children: [
           // Prominent Highlighted Search & Barcode Scan Bar
           SearchHeroBar(
-            controller: searchController,
-            focusNode: searchFocusNode,
+            controller: widget.searchController,
+            focusNode: widget.searchFocusNode,
             onChanged: controller.setSearchQuery,
-            onSubmitted: onSearchSubmitted,
+            onSubmitted: widget.onSearchSubmitted,
             onClear: () {
-              searchController.clear();
+              widget.searchController.clear();
               controller.setSearchQuery('');
-              searchFocusNode.requestFocus();
+              widget.searchFocusNode.requestFocus();
             },
           ),
           const SizedBox(height: 14),
@@ -95,7 +180,7 @@ class CatalogSection extends StatelessWidget {
             child: products.isEmpty
                 ? _EmptyCatalogView(
                     onReset: () {
-                      searchController.clear();
+                      widget.searchController.clear();
                       controller.resetFilters();
                     },
                   )
@@ -103,28 +188,47 @@ class CatalogSection extends StatelessWidget {
                     builder: (context, constraints) {
                       final width = constraints.maxWidth;
                       final cols = (width / 192).floor().clamp(2, 6);
-                      return GridView.builder(
-                        padding: const EdgeInsets.only(top: 6, right: 6, bottom: 12),
-                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: cols,
-                          crossAxisSpacing: 12,
-                          mainAxisSpacing: 12,
-                          mainAxisExtent: 184,
+                      _lastCols = cols;
+                      widget.onGridColumnsChanged?.call(cols);
+                      final selectedIdx = controller.selectedProductIndex
+                          .clamp(0, products.length - 1);
+                      return SmoothWheelScroll(
+                        controller: _gridScrollCtrl,
+                        builder: (context, scrollCtrl) => GridView.builder(
+                          controller: scrollCtrl,
+                          scrollCacheExtent: const ScrollCacheExtent.pixels(500),
+                          padding: const EdgeInsets.only(
+                            top: _topPad,
+                            right: 8,
+                            bottom: 12,
+                          ),
+                          gridDelegate:
+                              SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: cols,
+                            crossAxisSpacing: 12,
+                            mainAxisSpacing: _rowGap,
+                            mainAxisExtent: _cardExtent,
+                          ),
+                          itemCount: products.length,
+                          itemBuilder: (context, index) {
+                            final product = products[index];
+                            final cartItem =
+                                controller.findCartItem(product.id);
+                            return ProductCard(
+                              product: product,
+                              cartItem: cartItem,
+                              isKeyboardSelected: index == selectedIdx,
+                              onTap: () {
+                                controller.setSelectedProductIndex(index);
+                                widget.onProductTap(product);
+                              },
+                              onOpenWeight: product.isWeighted
+                                  ? () => widget.onOpenWeightModal(product)
+                                  : null,
+                              onEdit: () => widget.onEditProduct(product),
+                            );
+                          },
                         ),
-                        itemCount: products.length,
-                        itemBuilder: (context, index) {
-                          final product = products[index];
-                          final cartItem = controller.findCartItem(product.id);
-                          return ProductCard(
-                            product: product,
-                            cartItem: cartItem,
-                            onTap: () => onProductTap(product),
-                            onOpenWeight: product.isWeighted
-                                ? () => onOpenWeightModal(product)
-                                : null,
-                            onEdit: () => onEditProduct(product),
-                          );
-                        },
                       );
                     },
                   ),

@@ -1,13 +1,17 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import '../models/pos_models.dart';
+import '../models/shortcut_config.dart';
 import '../state/pos_controller.dart';
 import '../theme/pos_theme.dart';
 import '../utils/formatters.dart';
 import 'product_avatar.dart';
+import 'smooth_scroll_view.dart';
 
 class CartPanel extends StatefulWidget {
   final PosController controller;
+  final FocusNode customerFocusNode;
+  final FocusNode discountFocusNode;
   final ValueChanged<CartItem> onEditWeight;
   final VoidCallback onCheckout;
   final VoidCallback onClearCartRequested;
@@ -15,6 +19,8 @@ class CartPanel extends StatefulWidget {
   const CartPanel({
     super.key,
     required this.controller,
+    required this.customerFocusNode,
+    required this.discountFocusNode,
     required this.onEditWeight,
     required this.onCheckout,
     required this.onClearCartRequested,
@@ -27,13 +33,16 @@ class CartPanel extends StatefulWidget {
 class _CartPanelState extends State<CartPanel> {
   late final TextEditingController _customerCtrl;
   late final TextEditingController _discountCtrl;
-  final FocusNode _discountFocus = FocusNode();
+  final SmoothDesktopScrollController _cartScrollCtrl =
+      SmoothDesktopScrollController();
+  String? _lastSelectedCartId;
 
   @override
   void initState() {
     super.initState();
     _customerCtrl = TextEditingController(text: widget.controller.customerName);
     _discountCtrl = TextEditingController();
+    _lastSelectedCartId = widget.controller.selectedCartItem?.productId;
     widget.controller.addListener(_syncControllers);
   }
 
@@ -42,7 +51,7 @@ class _CartPanelState extends State<CartPanel> {
     widget.controller.removeListener(_syncControllers);
     _customerCtrl.dispose();
     _discountCtrl.dispose();
-    _discountFocus.dispose();
+    _cartScrollCtrl.dispose();
     super.dispose();
   }
 
@@ -55,6 +64,44 @@ class _CartPanelState extends State<CartPanel> {
       _discountCtrl.clear();
     } else if (disc.enabled && disc.value > 0 && _discountCtrl.text.isEmpty) {
       _discountCtrl.text = formatCleanDecimal(disc.value, maxDecimals: 2);
+    }
+
+    final selId = widget.controller.selectedCartItem?.productId;
+    if (selId != null && selId != _lastSelectedCartId) {
+      _lastSelectedCartId = selId;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _ensureCartItemVisible(selId);
+      });
+    } else if (selId == null) {
+      _lastSelectedCartId = null;
+    }
+  }
+
+  void _ensureCartItemVisible(String productId) {
+    if (!mounted || !_cartScrollCtrl.hasClients) return;
+    final items = widget.controller.cart;
+    final idx = items.indexWhere((c) => c.productId == productId);
+    if (idx == -1) return;
+
+    const approxTileHeight = 104.0;
+    final itemTop = 12.0 + idx * approxTileHeight;
+    final itemBottom = itemTop + approxTileHeight;
+    final pos = _cartScrollCtrl.position;
+
+    double? target;
+    if (itemBottom > pos.pixels + pos.viewportDimension) {
+      target = (itemBottom - pos.viewportDimension)
+          .clamp(pos.minScrollExtent, pos.maxScrollExtent);
+    } else if (itemTop < pos.pixels) {
+      target = itemTop.clamp(pos.minScrollExtent, pos.maxScrollExtent);
+    }
+
+    if (target != null && (target - pos.pixels).abs() > 1.0) {
+      _cartScrollCtrl.animateTo(
+        target,
+        duration: const Duration(milliseconds: 140),
+        curve: Curves.easeOutCubic,
+      );
     }
   }
 
@@ -150,6 +197,7 @@ class _CartPanelState extends State<CartPanel> {
                 Expanded(
                   child: TextField(
                     controller: _customerCtrl,
+                    focusNode: widget.customerFocusNode,
                     onChanged: ctrl.setCustomerName,
                     maxLength: 40,
                     style: const TextStyle(
@@ -157,13 +205,14 @@ class _CartPanelState extends State<CartPanel> {
                       color: PosColors.text,
                       fontWeight: FontWeight.w500,
                     ),
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       isDense: true,
                       counterText: '',
                       border: InputBorder.none,
-                      contentPadding: EdgeInsets.symmetric(vertical: 4),
-                      hintText: 'Pelanggan Umum (opsional: nama/catatan)',
-                      hintStyle: TextStyle(
+                      contentPadding: const EdgeInsets.symmetric(vertical: 4),
+                      hintText:
+                          'Pelanggan Umum (${ctrl.shortcutLabel(PosShortcutAction.focusCustomer)}: isi nama/catatan)',
+                      hintStyle: const TextStyle(
                         fontSize: 13,
                         color: PosColors.textMuted,
                       ),
@@ -178,25 +227,35 @@ class _CartPanelState extends State<CartPanel> {
           Expanded(
             child: !hasItems
                 ? const _EmptyCartState()
-                : ListView.separated(
-                    padding: const EdgeInsets.all(12),
-                    itemCount: items.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 8),
-                    itemBuilder: (context, index) {
-                      final item = items[index];
-                      final isHighlighted =
-                          ctrl.lastAddedProductId == item.productId;
-                      return _CartItemTile(
-                        item: item,
-                        highlighted: isHighlighted,
-                        onAdjustUnit: (delta) =>
-                            ctrl.adjustUnitQty(item.productId, delta),
-                        onAdjustWeight: (deltaKg) =>
-                            ctrl.adjustWeightQty(item.productId, deltaKg),
-                        onEditWeight: () => widget.onEditWeight(item),
-                        onRemove: () => ctrl.removeCartItem(item.productId),
-                      );
-                    },
+                : SmoothWheelScroll(
+                    controller: _cartScrollCtrl,
+                    builder: (context, scrollCtrl) => ListView.separated(
+                      controller: scrollCtrl,
+                      scrollCacheExtent: const ScrollCacheExtent.pixels(400),
+                      padding: const EdgeInsets.all(12),
+                      itemCount: items.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 8),
+                      itemBuilder: (context, index) {
+                        final item = items[index];
+                        final isHighlighted =
+                            ctrl.lastAddedProductId == item.productId;
+                        final isSelected =
+                            ctrl.selectedCartItem?.productId == item.productId;
+                        return _CartItemTile(
+                          item: item,
+                          highlighted: isHighlighted,
+                          selected: isSelected,
+                          onSelect: () =>
+                              ctrl.selectCartProduct(item.productId),
+                          onAdjustUnit: (delta) =>
+                              ctrl.adjustUnitQty(item.productId, delta),
+                          onAdjustWeight: (deltaKg) =>
+                              ctrl.adjustWeightQty(item.productId, deltaKg),
+                          onEditWeight: () => widget.onEditWeight(item),
+                          onRemove: () => ctrl.removeCartItem(item.productId),
+                        );
+                      },
+                    ),
                   ),
           ),
 
@@ -218,15 +277,18 @@ class _CartPanelState extends State<CartPanel> {
                       onTap: () {
                         ctrl.enableDiscount();
                         WidgetsBinding.instance.addPostFrameCallback((_) {
-                          _discountFocus.requestFocus();
+                          widget.discountFocusNode.requestFocus();
                         });
                       },
                       borderRadius: BorderRadius.circular(6),
-                      child: const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 3, horizontal: 2),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          vertical: 3,
+                          horizontal: 2,
+                        ),
                         child: Text(
-                          '+ Tambah Diskon',
-                          style: TextStyle(
+                          '+ Tambah Diskon (${ctrl.shortcutLabel(PosShortcutAction.focusDiscount)})',
+                          style: const TextStyle(
                             color: PosColors.primary,
                             fontSize: 12.5,
                             fontWeight: FontWeight.w700,
@@ -267,7 +329,7 @@ class _CartPanelState extends State<CartPanel> {
                           height: 32,
                           child: TextField(
                             controller: _discountCtrl,
-                            focusNode: _discountFocus,
+                            focusNode: widget.discountFocusNode,
                             keyboardType: const TextInputType.numberWithOptions(
                               decimal: true,
                             ),
@@ -446,6 +508,7 @@ class _CartPanelState extends State<CartPanel> {
                 // Primary Checkout CTA Button
                 _CheckoutButton(
                   enabled: hasItems,
+                  shortcutLabel: ctrl.shortcutLabel(PosShortcutAction.checkout),
                   onTap: widget.onCheckout,
                 ),
               ],
@@ -576,6 +639,8 @@ class _EmptyCartState extends StatelessWidget {
 class _CartItemTile extends StatelessWidget {
   final CartItem item;
   final bool highlighted;
+  final bool selected;
+  final VoidCallback onSelect;
   final ValueChanged<int> onAdjustUnit;
   final ValueChanged<double> onAdjustWeight;
   final VoidCallback onEditWeight;
@@ -584,6 +649,8 @@ class _CartItemTile extends StatelessWidget {
   const _CartItemTile({
     required this.item,
     required this.highlighted,
+    required this.selected,
+    required this.onSelect,
     required this.onAdjustUnit,
     required this.onAdjustWeight,
     required this.onEditWeight,
@@ -592,17 +659,22 @@ class _CartItemTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 280),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: highlighted ? const Color(0xFFE5F6EC) : PosColors.surfaceSubtle,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: highlighted ? PosColors.primary : PosColors.border,
+    return GestureDetector(
+      onTap: onSelect,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 220),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: highlighted
+              ? const Color(0xFFE5F6EC)
+              : (selected ? const Color(0xFFF3FAF6) : PosColors.surfaceSubtle),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: highlighted || selected ? PosColors.primary : PosColors.border,
+            width: selected ? 1.4 : 1,
+          ),
         ),
-      ),
-      child: Column(
+        child: Column(
         children: [
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -771,6 +843,7 @@ class _CartItemTile extends StatelessWidget {
             ],
           ),
         ],
+      ),
       ),
     );
   }
@@ -956,9 +1029,14 @@ class _PayMethodChipState extends State<_PayMethodChip> {
 
 class _CheckoutButton extends StatefulWidget {
   final bool enabled;
+  final String shortcutLabel;
   final VoidCallback onTap;
 
-  const _CheckoutButton({required this.enabled, required this.onTap});
+  const _CheckoutButton({
+    required this.enabled,
+    required this.shortcutLabel,
+    required this.onTap,
+  });
 
   @override
   State<_CheckoutButton> createState() => _CheckoutButtonState();
@@ -1020,7 +1098,7 @@ class _CheckoutButtonState extends State<_CheckoutButton> {
                     ),
                   ),
                   child: Text(
-                    'F2',
+                    widget.shortcutLabel,
                     style: PosTheme.monoStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w700,

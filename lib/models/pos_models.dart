@@ -1,8 +1,25 @@
 import 'package:flutter/foundation.dart';
 
-enum AppPage { pos, products, stock }
+enum AppPage { pos, products, stock, warehouseRequests, warehouseStock, dailyReport }
 
 enum StockStatus { safe, low, empty }
+
+enum RequestStatus {
+  pending('Menunggu'),
+  shipped('Dikirim'),
+  received('Diterima');
+
+  final String label;
+  const RequestStatus(this.label);
+}
+
+enum RequestPriority {
+  urgent('Mendesak'),
+  normal('Normal');
+
+  final String label;
+  const RequestPriority(this.label);
+}
 
 enum StockMutationType {
   restock('Restok / Masuk'),
@@ -73,6 +90,10 @@ class Product {
   final String image;
   final double stock;
   final double minStock;
+  final double warehouseStock;
+  final double warehouseMinStock;
+  final String warehouseZone;
+  final String warehouseRack;
   final bool isActive;
 
   const Product({
@@ -88,6 +109,10 @@ class Product {
     this.image = '',
     this.stock = 20,
     this.minStock = 5,
+    this.warehouseStock = 60,
+    this.warehouseMinStock = 15,
+    this.warehouseZone = 'Rak Kering',
+    this.warehouseRack = 'A-01',
     this.isActive = true,
   });
 
@@ -96,6 +121,12 @@ class Product {
   StockStatus get stockStatus {
     if (stock <= 0) return StockStatus.empty;
     if (stock <= minStock) return StockStatus.low;
+    return StockStatus.safe;
+  }
+
+  StockStatus get warehouseStatus {
+    if (warehouseStock <= 0) return StockStatus.empty;
+    if (warehouseStock <= warehouseMinStock) return StockStatus.low;
     return StockStatus.safe;
   }
 
@@ -111,6 +142,10 @@ class Product {
     String? image,
     double? stock,
     double? minStock,
+    double? warehouseStock,
+    double? warehouseMinStock,
+    String? warehouseZone,
+    String? warehouseRack,
     bool? isActive,
   }) {
     return Product(
@@ -126,7 +161,62 @@ class Product {
       image: image ?? this.image,
       stock: stock ?? this.stock,
       minStock: minStock ?? this.minStock,
+      warehouseStock: warehouseStock ?? this.warehouseStock,
+      warehouseMinStock: warehouseMinStock ?? this.warehouseMinStock,
+      warehouseZone: warehouseZone ?? this.warehouseZone,
+      warehouseRack: warehouseRack ?? this.warehouseRack,
       isActive: isActive ?? this.isActive,
+    );
+  }
+}
+
+class WarehouseRequestItem {
+  final String productId;
+  final String productName;
+  final String unit;
+  final bool isWeighted;
+  final double qty;
+
+  const WarehouseRequestItem({
+    required this.productId,
+    required this.productName,
+    required this.unit,
+    required this.isWeighted,
+    required this.qty,
+  });
+}
+
+class WarehouseRequest {
+  final String id;
+  final DateTime createdAt;
+  final String requestedBy;
+  final RequestPriority priority;
+  final RequestStatus status;
+  final List<WarehouseRequestItem> items;
+  final String note;
+
+  const WarehouseRequest({
+    required this.id,
+    required this.createdAt,
+    required this.requestedBy,
+    required this.priority,
+    required this.status,
+    required this.items,
+    this.note = '',
+  });
+
+  WarehouseRequest copyWith({
+    RequestStatus? status,
+    String? note,
+  }) {
+    return WarehouseRequest(
+      id: id,
+      createdAt: createdAt,
+      requestedBy: requestedBy,
+      priority: priority,
+      status: status ?? this.status,
+      items: items,
+      note: note ?? this.note,
     );
   }
 }
