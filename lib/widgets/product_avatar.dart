@@ -1,3 +1,5 @@
+import 'dart:io' show File;
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import '../theme/pos_theme.dart';
 import '../utils/formatters.dart';
@@ -20,11 +22,48 @@ class ProductAvatar extends StatelessWidget {
     this.fontSize = 14.5,
   });
 
+  static bool isNetworkUrl(String src) {
+    final lower = src.trim().toLowerCase();
+    return lower.startsWith('http://') || lower.startsWith('https://');
+  }
+
   @override
   Widget build(BuildContext context) {
     final style = PosTheme.categoryStyle(category);
     final initials = getInitials(name);
-    final hasImage = imageUrl.trim().isNotEmpty;
+    final src = imageUrl.trim();
+    final hasImage = src.isNotEmpty;
+    final decodeSize = (size * 2).round().clamp(64, 256);
+
+    Widget buildFallback() => _Monogram(
+          initials: initials,
+          color: style.fg,
+          fontSize: fontSize,
+        );
+
+    Widget buildImage() {
+      if (isNetworkUrl(src)) {
+        return Image.network(
+          src,
+          width: size,
+          height: size,
+          cacheWidth: decodeSize,
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) => buildFallback(),
+        );
+      }
+      if (!kIsWeb) {
+        return Image.file(
+          File(src),
+          width: size,
+          height: size,
+          cacheWidth: decodeSize,
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) => buildFallback(),
+        );
+      }
+      return buildFallback();
+    }
 
     return Container(
       width: size,
@@ -42,23 +81,9 @@ class ProductAvatar extends StatelessWidget {
       child: hasImage
           ? ClipRRect(
               borderRadius: BorderRadius.circular(borderRadius - 1),
-              child: Image.network(
-                imageUrl.trim(),
-                width: size,
-                height: size,
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => _Monogram(
-                  initials: initials,
-                  color: style.fg,
-                  fontSize: fontSize,
-                ),
-              ),
+              child: buildImage(),
             )
-          : _Monogram(
-              initials: initials,
-              color: style.fg,
-              fontSize: fontSize,
-            ),
+          : buildFallback(),
     );
   }
 }

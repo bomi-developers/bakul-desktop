@@ -4,6 +4,7 @@ import '../../state/pos_controller.dart';
 import '../../theme/pos_theme.dart';
 import '../../utils/formatters.dart';
 import '../product_avatar.dart';
+import '../smooth_scroll_view.dart';
 import 'modal_shell.dart';
 
 class WarehouseRequestModal extends StatefulWidget {
@@ -27,8 +28,9 @@ class _WarehouseRequestModalState extends State<WarehouseRequestModal> {
   final TextEditingController _noteCtrl = TextEditingController();
   final Map<String, double> _selectedQty = {};
 
+  late final List<Product> _sortedProducts;
+  late List<Product> _filteredProducts;
   RequestPriority _priority = RequestPriority.normal;
-  String _query = '';
 
   @override
   void initState() {
@@ -42,6 +44,22 @@ class _WarehouseRequestModalState extends State<WarehouseRequestModal> {
     } else if (widget.prefillCritical) {
       _fillCriticalItems();
     }
+
+    // Pre-sort ONCE on open so opening, scrolling, and tapping never re-sort
+    _sortedProducts = widget.controller.products
+        .where((p) => p.isActive)
+        .toList()
+      ..sort((a, b) {
+        final aSel = _selectedQty.containsKey(a.id) ? 0 : 1;
+        final bSel = _selectedQty.containsKey(b.id) ? 0 : 1;
+        if (aSel != bSel) return aSel.compareTo(bSel);
+        int rank(StockStatus s) =>
+            s == StockStatus.empty ? 0 : (s == StockStatus.low ? 1 : 2);
+        final r = rank(a.stockStatus).compareTo(rank(b.stockStatus));
+        if (r != 0) return r;
+        return a.name.compareTo(b.name);
+      });
+    _filteredProducts = _sortedProducts;
   }
 
   @override
@@ -49,6 +67,21 @@ class _WarehouseRequestModalState extends State<WarehouseRequestModal> {
     _searchCtrl.dispose();
     _noteCtrl.dispose();
     super.dispose();
+  }
+
+  void _onSearchChanged(String raw) {
+    final q = raw.trim().toLowerCase();
+    setState(() {
+      _filteredProducts = q.isEmpty
+          ? _sortedProducts
+          : _sortedProducts
+              .where(
+                (p) =>
+                    p.name.toLowerCase().contains(q) ||
+                    p.sku.toLowerCase().contains(q),
+              )
+              .toList();
+    });
   }
 
   double _recommendedQty(Product p) {
@@ -114,27 +147,7 @@ class _WarehouseRequestModalState extends State<WarehouseRequestModal> {
 
   @override
   Widget build(BuildContext context) {
-    final all = widget.controller.products.where((p) => p.isActive).toList();
-    // Sort: selected first, then critical stock, then alphabetical
-    all.sort((a, b) {
-      final aSel = _selectedQty.containsKey(a.id) ? 0 : 1;
-      final bSel = _selectedQty.containsKey(b.id) ? 0 : 1;
-      if (aSel != bSel) return aSel.compareTo(bSel);
-      int rank(StockStatus s) =>
-          s == StockStatus.empty ? 0 : (s == StockStatus.low ? 1 : 2);
-      final r = rank(a.stockStatus).compareTo(rank(b.stockStatus));
-      if (r != 0) return r;
-      return a.name.compareTo(b.name);
-    });
-
-    final q = _query.trim().toLowerCase();
-    final filtered = q.isEmpty
-        ? all
-        : all
-            .where((p) =>
-                p.name.toLowerCase().contains(q) ||
-                p.sku.toLowerCase().contains(q))
-            .toList();
+    final filtered = _filteredProducts;
 
     return PosModalShell(
       maxWidth: 620,
@@ -188,7 +201,7 @@ class _WarehouseRequestModalState extends State<WarehouseRequestModal> {
             height: 38,
             child: TextField(
               controller: _searchCtrl,
-              onChanged: (v) => setState(() => _query = v),
+              onChanged: _onSearchChanged,
               style: const TextStyle(fontSize: 13),
               decoration: InputDecoration(
                 isDense: true,
@@ -224,7 +237,7 @@ class _WarehouseRequestModalState extends State<WarehouseRequestModal> {
           ),
           const SizedBox(height: 10),
 
-          // Product Selector List
+          // Smooth RepaintBoundary Product Selector List
           Container(
             height: 270,
             decoration: BoxDecoration(
@@ -233,119 +246,136 @@ class _WarehouseRequestModalState extends State<WarehouseRequestModal> {
               color: PosColors.surfaceSubtle,
             ),
             clipBehavior: Clip.hardEdge,
-            child: ListView.builder(
-              itemExtent: 58,
-              itemCount: filtered.length,
-              itemBuilder: (context, index) {
-                final p = filtered[index];
-                final qty = _selectedQty[p.id] ?? 0;
-                final selected = qty > 0;
-                final step = p.isWeighted ? 1.0 : 5.0;
+            child: SmoothWheelScroll(
+              builder: (context, scrollCtrl) => ListView.builder(
+                controller: scrollCtrl,
+                itemExtent: 58,
+                addAutomaticKeepAlives: false,
+                addSemanticIndexes: false,
+                scrollCacheExtent: const ScrollCacheExtent.pixels(120),
+                itemCount: filtered.length,
+                itemBuilder: (context, index) {
+                  final p = filtered[index];
+                  final qty = _selectedQty[p.id] ?? 0;
+                  final selected = qty > 0;
+                  final step = p.isWeighted ? 1.0 : 5.0;
 
-                return Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  decoration: BoxDecoration(
-                    color: selected
-                        ? PosColors.primarySoft.withValues(alpha: 0.55)
-                        : PosColors.surface,
-                    border: const Border(
-                      bottom: BorderSide(color: PosColors.border, width: 1),
+                  return DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: selected
+                          ? PosColors.primarySoft.withValues(alpha: 0.55)
+                          : PosColors.surface,
+                      border: const Border(
+                        bottom: BorderSide(color: PosColors.border, width: 1),
+                      ),
                     ),
-                  ),
-                  child: Row(
-                    children: [
-                      ProductAvatar(
-                        name: p.name,
-                        category: p.category,
-                        size: 34,
-                        borderRadius: 9,
-                        fontSize: 11.5,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              p.name,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                                color: PosColors.text,
-                              ),
-                            ),
-                            Text(
-                              'Toko: ${formatCleanDecimal(p.stock)} ${p.unit}  •  Gudang: ${formatCleanDecimal(p.warehouseStock)} ${p.unit}',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: p.stockStatus == StockStatus.empty
-                                    ? PosColors.danger
-                                    : (p.stockStatus == StockStatus.low
-                                        ? PosColors.amber
-                                        : PosColors.textMuted),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      if (!selected)
-                        InkWell(
-                          onTap: () => _stepQty(p, _recommendedQty(p)),
-                          borderRadius: BorderRadius.circular(8),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: PosColors.surfaceSubtle,
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: PosColors.borderStrong),
-                            ),
-                            child: const Text(
-                              '+ Pilih',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w700,
-                                color: PosColors.text,
-                              ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: Row(
+                        children: [
+                          ProductAvatar(
+                            name: p.name,
+                            category: p.category,
+                            imageUrl: p.image,
+                            size: 34,
+                            borderRadius: 9,
+                            fontSize: 11.5,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  p.name,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: PosColors.text,
+                                  ),
+                                ),
+                                Text(
+                                  'Toko: ${formatCleanDecimal(p.stock)} ${p.unit}  •  Gudang: ${formatCleanDecimal(p.warehouseStock)} ${p.unit}',
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: p.stockStatus == StockStatus.empty
+                                        ? PosColors.danger
+                                        : (p.stockStatus == StockStatus.low
+                                            ? PosColors.amber
+                                            : PosColors.textMuted),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                        )
-                      else
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            _MiniStepBtn(
-                              label: '−',
-                              onTap: () => _stepQty(p, -step),
-                            ),
-                            Container(
-                              constraints: const BoxConstraints(minWidth: 58),
-                              alignment: Alignment.center,
-                              child: Text(
-                                '${formatCleanDecimal(qty)} ${p.unit}',
-                                style: PosTheme.numStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w800,
-                                  color: PosColors.primary,
+                          const SizedBox(width: 8),
+                          if (!selected)
+                            MouseRegion(
+                              cursor: SystemMouseCursors.click,
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: () => _stepQty(p, _recommendedQty(p)),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: PosColors.surfaceSubtle,
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(
+                                      color: PosColors.borderStrong,
+                                    ),
+                                  ),
+                                  child: const Text(
+                                    '+ Pilih',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: PosColors.text,
+                                    ),
+                                  ),
                                 ),
                               ),
+                            )
+                          else
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                _MiniStepBtn(
+                                  label: '−',
+                                  onTap: () => _stepQty(p, -step),
+                                ),
+                                Container(
+                                  constraints: const BoxConstraints(
+                                    minWidth: 58,
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: Text(
+                                    '${formatCleanDecimal(qty)} ${p.unit}',
+                                    style: PosTheme.numStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w800,
+                                      color: PosColors.primary,
+                                    ),
+                                  ),
+                                ),
+                                _MiniStepBtn(
+                                  label: '+',
+                                  onTap: () => _stepQty(p, step),
+                                ),
+                              ],
                             ),
-                            _MiniStepBtn(
-                              label: '+',
-                              onTap: () => _stepQty(p, step),
-                            ),
-                          ],
-                        ),
-                    ],
-                  ),
-                );
-              },
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
             ),
           ),
           const SizedBox(height: 12),
@@ -419,24 +449,27 @@ class _PriorityChip extends StatelessWidget {
     final activeBorder =
         isUrgent ? PosColors.dangerBorder : PosColors.primaryBorder;
 
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(999),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-        decoration: BoxDecoration(
-          color: active ? activeBg : PosColors.surfaceSubtle,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-            color: active ? activeBorder : PosColors.border,
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+          decoration: BoxDecoration(
+            color: active ? activeBg : PosColors.surfaceSubtle,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: active ? activeBorder : PosColors.border,
+            ),
           ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
-            color: active ? activeFg : PosColors.textSecondary,
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: active ? activeFg : PosColors.textSecondary,
+            ),
           ),
         ),
       ),
@@ -452,24 +485,27 @@ class _MiniStepBtn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(7),
-      child: Container(
-        width: 26,
-        height: 26,
-        decoration: BoxDecoration(
-          color: PosColors.surface,
-          borderRadius: BorderRadius.circular(7),
-          border: Border.all(color: PosColors.borderStrong),
-        ),
-        alignment: Alignment.center,
-        child: Text(
-          label,
-          style: const TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w700,
-            height: 1,
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Container(
+          width: 26,
+          height: 26,
+          decoration: BoxDecoration(
+            color: PosColors.surface,
+            borderRadius: BorderRadius.circular(7),
+            border: Border.all(color: PosColors.borderStrong),
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            label,
+            style: const TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              height: 1,
+            ),
           ),
         ),
       ),

@@ -8,6 +8,7 @@ import '../widgets/cart_panel.dart';
 import '../widgets/catalog_section.dart';
 import '../widgets/daily_report_page.dart';
 import '../widgets/desktop_nav_rail.dart';
+import '../widgets/modals/charge_adjustment_modal.dart';
 import '../widgets/modals/held_orders_modal.dart';
 import '../widgets/modals/history_modal.dart';
 import '../widgets/modals/modal_shell.dart';
@@ -38,7 +39,6 @@ class _PosScreenState extends State<PosScreen> {
   final TextEditingController _searchCtrl = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
   final FocusNode _customerFocus = FocusNode();
-  final FocusNode _discountFocus = FocusNode();
 
   int _gridColumns = 5;
 
@@ -55,7 +55,6 @@ class _PosScreenState extends State<PosScreen> {
     _searchCtrl.dispose();
     _searchFocus.dispose();
     _customerFocus.dispose();
-    _discountFocus.dispose();
     super.dispose();
   }
 
@@ -178,18 +177,12 @@ class _PosScreenState extends State<PosScreen> {
     }
     if (_matchesAction(
         PosShortcutAction.focusDiscount, event, hw, typing: typing)) {
-      _controller.enableDiscount();
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _discountFocus.requestFocus();
-      });
+      _openChargeModal(ChargeTab.discount);
       return true;
     }
     if (_matchesAction(
         PosShortcutAction.toggleDiscountMode, event, hw, typing: typing)) {
-      _controller.toggleDiscountMode();
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _discountFocus.requestFocus();
-      });
+      _openChargeModal(ChargeTab.tax);
       return true;
     }
     if (_matchesAction(PosShortcutAction.holdOrder, event, hw, typing: typing)) {
@@ -555,6 +548,16 @@ class _PosScreenState extends State<PosScreen> {
     );
   }
 
+  void _openChargeModal(ChargeTab initialTab) {
+    showPosModal<void>(
+      context: context,
+      builder: (_) => ChargeAdjustmentModal(
+        controller: _controller,
+        initialTab: initialTab,
+      ),
+    );
+  }
+
   Future<void> _confirmClearCart() async {
     if (_controller.cart.isEmpty) return;
     final ok = await showDialog<bool>(
@@ -624,7 +627,7 @@ class _PosScreenState extends State<PosScreen> {
               child: CartPanel(
                 controller: _controller,
                 customerFocusNode: _customerFocus,
-                discountFocusNode: _discountFocus,
+                onOpenChargeModal: _openChargeModal,
                 onEditWeight: (cartItem) {
                   final product = _controller.findProduct(cartItem.productId);
                   if (product != null) {

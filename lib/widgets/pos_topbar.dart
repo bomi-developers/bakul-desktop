@@ -516,13 +516,11 @@ class _TopbarActionButtonState extends State<_TopbarActionButton> {
                   ),
                 ],
                 if (widget.badgeCount > 0) ...[
-                  const SizedBox(width: 5),
+                  const SizedBox(width: 6),
                   Container(
-                    constraints: const BoxConstraints(
-                      minWidth: 18,
-                      minHeight: 18,
-                    ),
-                    padding: const EdgeInsets.symmetric(horizontal: 4.5),
+                    height: 19,
+                    constraints: const BoxConstraints(minWidth: 19),
+                    padding: const EdgeInsets.symmetric(horizontal: 5),
                     decoration: BoxDecoration(
                       color: PosColors.amber,
                       borderRadius: BorderRadius.circular(999),
@@ -532,7 +530,7 @@ class _TopbarActionButtonState extends State<_TopbarActionButton> {
                       '${widget.badgeCount}',
                       style: PosTheme.numStyle(
                         fontSize: 10.5,
-                        fontWeight: FontWeight.w700,
+                        fontWeight: FontWeight.w800,
                         color: Colors.white,
                       ),
                     ),

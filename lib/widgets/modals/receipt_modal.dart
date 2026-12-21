@@ -145,6 +145,18 @@ class ReceiptModal extends StatelessWidget {
                   value: '-${formatRupiah(trx.discountAmount)}',
                   style: mono,
                 ),
+              if (trx.serviceAmount > 0)
+                _ReceiptRow(
+                  label: 'Service',
+                  value: '+${formatRupiah(trx.serviceAmount)}',
+                  style: mono,
+                ),
+              if (trx.taxAmount > 0)
+                _ReceiptRow(
+                  label: 'Tax / PPN',
+                  value: '+${formatRupiah(trx.taxAmount)}',
+                  style: mono,
+                ),
               const SizedBox(height: 2),
               _ReceiptRow(
                 label: 'TOTAL',

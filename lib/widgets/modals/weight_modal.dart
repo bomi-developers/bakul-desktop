@@ -184,8 +184,8 @@ class _WeightModalState extends State<WeightModal> {
           Container(
             padding: const EdgeInsets.all(4),
             decoration: BoxDecoration(
-              color: PosColors.surfaceSubtle,
-              borderRadius: BorderRadius.circular(10),
+              color: PosColors.chrome,
+              borderRadius: BorderRadius.circular(11),
               border: Border.all(color: PosColors.border),
             ),
             child: Row(
@@ -345,7 +345,7 @@ class _WeightModalState extends State<WeightModal> {
   }
 }
 
-class _ModeTab extends StatelessWidget {
+class _ModeTab extends StatefulWidget {
   final String label;
   final bool active;
   final VoidCallback onTap;
@@ -357,28 +357,60 @@ class _ModeTab extends StatelessWidget {
   });
 
   @override
+  State<_ModeTab> createState() => _ModeTabState();
+}
+
+class _ModeTabState extends State<_ModeTab> {
+  final ValueNotifier<bool> _hovered = ValueNotifier<bool>(false);
+
+  @override
+  void dispose() {
+    _hovered.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Expanded(
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(7),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 140),
-          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-          decoration: BoxDecoration(
-            color: active ? PosColors.surface : Colors.transparent,
-            borderRadius: BorderRadius.circular(7),
-            boxShadow: active ? PosTheme.shadowSm : null,
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            label,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              color: active ? PosColors.primary : PosColors.textSecondary,
-            ),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        hitTestBehavior: HitTestBehavior.opaque,
+        onEnter: (_) => _hovered.value = true,
+        onExit: (_) => _hovered.value = false,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: ValueListenableBuilder<bool>(
+            valueListenable: _hovered,
+            builder: (_, isHovered, _) {
+              final active = widget.active;
+              return Container(
+                height: 36,
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                decoration: BoxDecoration(
+                  color: active
+                      ? PosColors.primary
+                      : (isHovered
+                          ? PosColors.surface.withValues(alpha: 0.7)
+                          : Colors.transparent),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  widget.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: active
+                        ? Colors.white
+                        : (isHovered ? PosColors.text : PosColors.textSecondary),
+                  ),
+                ),
+              );
+            },
           ),
         ),
       ),

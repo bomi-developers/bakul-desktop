@@ -35,6 +35,15 @@ enum SaleType { unit, weight }
 
 enum DiscountMode { rp, pct }
 
+enum ChargeTab {
+  discount('Diskon'),
+  tax('Tax'),
+  service('Service');
+
+  final String label;
+  const ChargeTab(this.label);
+}
+
 enum PaymentMethod {
   tunai('Tunai', 'Tunai'),
   qris('QRIS', 'QRIS'),
@@ -323,11 +332,15 @@ class DiscountState {
 class CartTotals {
   final int subtotal;
   final int discountAmount;
+  final int serviceAmount;
+  final int taxAmount;
   final int total;
 
   const CartTotals({
     required this.subtotal,
     required this.discountAmount,
+    this.serviceAmount = 0,
+    this.taxAmount = 0,
     required this.total,
   });
 }
@@ -342,6 +355,8 @@ class TransactionRecord {
   final List<CartItem> items;
   final int subtotal;
   final int discountAmount;
+  final int serviceAmount;
+  final int taxAmount;
   final int total;
   final PaymentMethod paymentMethod;
   final int paidAmount;
@@ -358,6 +373,8 @@ class TransactionRecord {
     required this.items,
     required this.subtotal,
     required this.discountAmount,
+    this.serviceAmount = 0,
+    this.taxAmount = 0,
     required this.total,
     required this.paymentMethod,
     required this.paidAmount,
@@ -372,6 +389,8 @@ class HeldOrder {
   final String customerName;
   final List<CartItem> items;
   final DiscountState discount;
+  final DiscountState tax;
+  final DiscountState service;
   final int total;
 
   const HeldOrder({
@@ -380,6 +399,8 @@ class HeldOrder {
     required this.customerName,
     required this.items,
     required this.discount,
+    this.tax = const DiscountState(mode: DiscountMode.pct),
+    this.service = const DiscountState(mode: DiscountMode.pct),
     required this.total,
   });
 }

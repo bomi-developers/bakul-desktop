@@ -49,6 +49,8 @@ class PosController extends ChangeNotifier {
   ScannerFlashState _scannerFlash = ScannerFlashState.idle;
   String _customerName = '';
   DiscountState _discount = const DiscountState();
+  DiscountState _tax = const DiscountState(mode: DiscountMode.pct);
+  DiscountState _service = const DiscountState(mode: DiscountMode.pct);
   PaymentMethod _paymentMethod = PaymentMethod.tunai;
 
   Timer? _flashTimer;
@@ -100,28 +102,67 @@ class PosController extends ChangeNotifier {
   ScannerFlashState get scannerFlash => _scannerFlash;
   String get customerName => _customerName;
   DiscountState get discount => _discount;
+  DiscountState get tax => _tax;
+  DiscountState get service => _service;
   PaymentMethod get paymentMethod => _paymentMethod;
 
   String get currentOrderCode => '#TRX-${_trxCounter.toString().padLeft(3, '0')}';
 
-  CartTotals get totals {
+  CartTotals computeTotalsFor({
+    DiscountState? discountOverride,
+    DiscountState? taxOverride,
+    DiscountState? serviceOverride,
+  }) {
+    final disc = discountOverride ?? _discount;
+    final tx = taxOverride ?? _tax;
+    final svc = serviceOverride ?? _service;
+
     final subtotal = _cart.fold<int>(0, (sum, item) => sum + item.subtotal);
     int discountAmount = 0;
-    if (_discount.enabled && _discount.value > 0) {
-      if (_discount.mode == DiscountMode.pct) {
-        final pct = _discount.value.clamp(0, 100);
+    if (disc.enabled && disc.value > 0) {
+      if (disc.mode == DiscountMode.pct) {
+        final pct = disc.value.clamp(0, 100);
         discountAmount = ((subtotal * pct) / 100).round();
       } else {
-        discountAmount = _discount.value.round().clamp(0, subtotal);
+        discountAmount = disc.value.round().clamp(0, subtotal);
       }
     }
-    final total = (subtotal - discountAmount).clamp(0, 999999999);
+
+    final afterDiscount = (subtotal - discountAmount).clamp(0, 999999999);
+
+    int serviceAmount = 0;
+    if (svc.enabled && svc.value > 0 && subtotal > 0) {
+      if (svc.mode == DiscountMode.pct) {
+        final pct = svc.value.clamp(0, 100);
+        serviceAmount = ((afterDiscount * pct) / 100).round();
+      } else {
+        serviceAmount = svc.value.round().clamp(0, 999999999);
+      }
+    }
+
+    final taxBase = afterDiscount + serviceAmount;
+    int taxAmount = 0;
+    if (tx.enabled && tx.value > 0 && subtotal > 0) {
+      if (tx.mode == DiscountMode.pct) {
+        final pct = tx.value.clamp(0, 100);
+        taxAmount = ((taxBase * pct) / 100).round();
+      } else {
+        taxAmount = tx.value.round().clamp(0, 999999999);
+      }
+    }
+
+    final total =
+        (afterDiscount + serviceAmount + taxAmount).clamp(0, 999999999);
     return CartTotals(
       subtotal: subtotal,
       discountAmount: discountAmount,
+      serviceAmount: serviceAmount,
+      taxAmount: taxAmount,
       total: total,
     );
   }
+
+  CartTotals get totals => computeTotalsFor();
 
   int countForCategory(String categoryId) {
     final active = _products.where((p) => p.isActive);
@@ -368,6 +409,47 @@ class PosController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setCharge(
+    ChargeTab tab, {
+    required bool enabled,
+    required DiscountMode mode,
+    required double value,
+  }) {
+    final safeVal = value < 0 ? 0.0 : value;
+    final next = DiscountState(
+      enabled: enabled && safeVal > 0,
+      mode: mode,
+      value: enabled ? safeVal : 0,
+    );
+    switch (tab) {
+      case ChargeTab.discount:
+        _discount = next;
+        break;
+      case ChargeTab.tax:
+        _tax = next;
+        break;
+      case ChargeTab.service:
+        _service = next;
+        break;
+    }
+    notifyListeners();
+  }
+
+  void removeCharge(ChargeTab tab) {
+    switch (tab) {
+      case ChargeTab.discount:
+        _discount = const DiscountState();
+        break;
+      case ChargeTab.tax:
+        _tax = const DiscountState(mode: DiscountMode.pct);
+        break;
+      case ChargeTab.service:
+        _service = const DiscountState(mode: DiscountMode.pct);
+        break;
+    }
+    notifyListeners();
+  }
+
   // Cart actions
   void addProductToCart(
     Product product, {
@@ -495,6 +577,8 @@ class PosController extends ChangeNotifier {
     _selectedCartProductId = null;
     _customerName = '';
     _discount = const DiscountState();
+    _tax = const DiscountState(mode: DiscountMode.pct);
+    _service = const DiscountState(mode: DiscountMode.pct);
     notifyListeners();
     if (!silent) {
       showToast('Keranjang dikosongkan');
@@ -608,6 +692,8 @@ class PosController extends ChangeNotifier {
       items: List<CartItem>.from(_cart),
       subtotal: t.subtotal,
       discountAmount: t.discountAmount,
+      serviceAmount: t.serviceAmount,
+      taxAmount: t.taxAmount,
       total: t.total,
       paymentMethod: _paymentMethod,
       paidAmount: finalPaid,
@@ -666,6 +752,8 @@ class PosController extends ChangeNotifier {
           _customerName.trim().isEmpty ? 'Pelanggan Umum' : _customerName.trim(),
       items: List<CartItem>.from(_cart),
       discount: _discount,
+      tax: _tax,
+      service: _service,
       total: totals.total,
     );
 
@@ -685,6 +773,8 @@ class PosController extends ChangeNotifier {
     _customerName =
         draft.customerName == 'Pelanggan Umum' ? '' : draft.customerName;
     _discount = draft.discount;
+    _tax = draft.tax;
+    _service = draft.service;
     notifyListeners();
     showToast('Melanjutkan pesanan ${draft.customerName}');
   }

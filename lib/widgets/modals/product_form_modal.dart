@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import '../../models/pos_models.dart';
 import '../../state/pos_controller.dart';
 import '../../theme/pos_theme.dart';
+import '../../utils/desktop_image_picker.dart';
 import '../product_avatar.dart';
 import 'modal_shell.dart';
 
@@ -33,6 +34,8 @@ class _ProductFormModalState extends State<ProductFormModal> {
 
   String _category = 'sayur';
   SaleType _saleType = SaleType.unit;
+  String _localFilePath = '';
+  bool _pickingFile = false;
 
   bool get _isEditing => widget.editProduct != null;
 
@@ -51,7 +54,45 @@ class _ProductFormModalState extends State<ProductFormModal> {
       text: p != null ? p.price.toString() : '',
     );
     _skuCtrl = TextEditingController(text: p?.sku ?? '');
-    _photoUrlCtrl = TextEditingController(text: p?.image ?? '');
+    final existingImage = p?.image.trim() ?? '';
+    final isUrl = ProductAvatar.isNetworkUrl(existingImage);
+    _localFilePath = isUrl ? '' : existingImage;
+    _photoUrlCtrl = TextEditingController(text: isUrl ? existingImage : '');
+  }
+
+  String get _effectiveImage =>
+      _localFilePath.isNotEmpty ? _localFilePath : _photoUrlCtrl.text.trim();
+
+  String _fileBasename(String path) {
+    final normalized = path.replaceAll('\\', '/');
+    final idx = normalized.lastIndexOf('/');
+    return idx == -1 ? normalized : normalized.substring(idx + 1);
+  }
+
+  Future<void> _pickImageFile() async {
+    if (_pickingFile) return;
+    setState(() => _pickingFile = true);
+    try {
+      final picked = await DesktopImagePicker.pickImageFile();
+      if (!mounted) return;
+      if (picked != null && picked.trim().isNotEmpty) {
+        setState(() {
+          _localFilePath = picked.trim();
+          _photoUrlCtrl.clear();
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _pickingFile = false);
+      }
+    }
+  }
+
+  void _clearPhoto() {
+    setState(() {
+      _localFilePath = '';
+      _photoUrlCtrl.clear();
+    });
   }
 
   @override
@@ -79,7 +120,7 @@ class _ProductFormModalState extends State<ProductFormModal> {
       unit: _unitCtrl.text.trim(),
       price: price,
       sku: _skuCtrl.text.trim(),
-      image: _photoUrlCtrl.text.trim(),
+      image: _effectiveImage,
     );
 
     Navigator.of(context).pop();
@@ -163,13 +204,44 @@ class _ProductFormModalState extends State<ProductFormModal> {
                       const SizedBox(height: 5),
                       DropdownButtonFormField<String>(
                         initialValue: _category,
+                        isExpanded: true,
                         decoration: _fieldDecoration(hint: ''),
                         items: const [
-                          DropdownMenuItem(value: 'sayur', child: Text('Sayur Segar')),
-                          DropdownMenuItem(value: 'buah-umbi', child: Text('Buah & Umbi')),
-                          DropdownMenuItem(value: 'lauk', child: Text('Lauk & Segar')),
-                          DropdownMenuItem(value: 'sembako', child: Text('Sembako & Retail')),
-                          DropdownMenuItem(value: 'minuman', child: Text('Minuman & Lainnya')),
+                          DropdownMenuItem(
+                            value: 'sayur',
+                            child: Text(
+                              'Sayur Segar',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          DropdownMenuItem(
+                            value: 'buah-umbi',
+                            child: Text(
+                              'Buah & Umbi',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          DropdownMenuItem(
+                            value: 'lauk',
+                            child: Text(
+                              'Lauk & Segar',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          DropdownMenuItem(
+                            value: 'sembako',
+                            child: Text(
+                              'Sembako & Retail',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          DropdownMenuItem(
+                            value: 'minuman',
+                            child: Text(
+                              'Minuman & Lainnya',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
                         ],
                         onChanged: (v) {
                           if (v != null) setState(() => _category = v);
@@ -187,15 +259,22 @@ class _ProductFormModalState extends State<ProductFormModal> {
                       const SizedBox(height: 5),
                       DropdownButtonFormField<SaleType>(
                         initialValue: _saleType,
+                        isExpanded: true,
                         decoration: _fieldDecoration(hint: ''),
                         items: const [
                           DropdownMenuItem(
                             value: SaleType.unit,
-                            child: Text('Satuan (pcs / ikat)'),
+                            child: Text(
+                              'Satuan (pcs / ikat)',
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                           DropdownMenuItem(
                             value: SaleType.weight,
-                            child: Text('Timbangan (per kg)'),
+                            child: Text(
+                              'Timbangan (per kg)',
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                         ],
                         onChanged: (v) {
@@ -274,17 +353,18 @@ class _ProductFormModalState extends State<ProductFormModal> {
             ),
             const SizedBox(height: 12),
 
-            // Optional Photo Preview Box
-            _FieldLabel('Foto Produk (Opsional — URL gambar)'),
+            // Optional Photo Uploader (Local File OR URL)
+            _FieldLabel('Foto Produk (Opsional — Unggah File atau URL)'),
             const SizedBox(height: 6),
             Container(
-              padding: const EdgeInsets.all(10),
+              padding: const EdgeInsets.all(11),
               decoration: BoxDecoration(
                 color: PosColors.surfaceSubtle,
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: PosColors.borderStrong),
               ),
               child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   ListenableBuilder(
                     listenable: Listenable.merge([_nameCtrl, _photoUrlCtrl]),
@@ -293,37 +373,96 @@ class _ProductFormModalState extends State<ProductFormModal> {
                           ? 'PR'
                           : _nameCtrl.text.trim(),
                       category: _category,
-                      imageUrl: _photoUrlCtrl.text.trim(),
-                      size: 56,
+                      imageUrl: _effectiveImage,
+                      size: 64,
                       borderRadius: 12,
-                      fontSize: 15,
+                      fontSize: 16,
                     ),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
-                    child: TextFormField(
-                      controller: _photoUrlCtrl,
-                      style: const TextStyle(fontSize: 12.5),
-                      decoration: _fieldDecoration(
-                        hint: 'Tempel tautan URL foto (boleh dikosongkan)',
-                      ),
-                    ),
-                  ),
-                  ListenableBuilder(
-                    listenable: _photoUrlCtrl,
-                    builder: (_, _) {
-                      if (_photoUrlCtrl.text.trim().isEmpty) {
-                        return const SizedBox.shrink();
-                      }
-                      return Padding(
-                        padding: const EdgeInsets.only(left: 6),
-                        child: IconButton(
-                          onPressed: _photoUrlCtrl.clear,
-                          icon: const Icon(Icons.close_rounded, size: 18),
-                          tooltip: 'Hapus URL foto',
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            PosSecondaryBtn(
+                              label: _pickingFile
+                                  ? 'Membuka...'
+                                  : 'Unggah Foto',
+                              icon: Icons.upload_rounded,
+                              onTap: _pickingFile ? null : _pickImageFile,
+                            ),
+                            ListenableBuilder(
+                              listenable: _photoUrlCtrl,
+                              builder: (_, _) {
+                                if (_effectiveImage.isEmpty) {
+                                  return const SizedBox.shrink();
+                                }
+                                return PosGhostBtn(
+                                  label: 'Hapus Foto',
+                                  onTap: _clearPhoto,
+                                );
+                              },
+                            ),
+                          ],
                         ),
-                      );
-                    },
+                        if (_localFilePath.isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: PosColors.primarySoft,
+                              borderRadius: BorderRadius.circular(7),
+                              border: Border.all(
+                                color: PosColors.primaryBorder,
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(
+                                  Icons.image_outlined,
+                                  size: 13.5,
+                                  color: PosColors.primary,
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    _fileBasename(_localFilePath),
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: PosColors.primary,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 7),
+                        TextFormField(
+                          controller: _photoUrlCtrl,
+                          onChanged: (val) {
+                            if (val.trim().isNotEmpty &&
+                                _localFilePath.isNotEmpty) {
+                              setState(() => _localFilePath = '');
+                            }
+                          },
+                          style: const TextStyle(fontSize: 12),
+                          decoration: _fieldDecoration(
+                            hint: 'Atau tempel tautan URL foto (opsional)',
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),

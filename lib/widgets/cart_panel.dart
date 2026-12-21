@@ -1,5 +1,4 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart';
 import '../models/pos_models.dart';
 import '../models/shortcut_config.dart';
 import '../state/pos_controller.dart';
@@ -11,7 +10,7 @@ import 'smooth_scroll_view.dart';
 class CartPanel extends StatefulWidget {
   final PosController controller;
   final FocusNode customerFocusNode;
-  final FocusNode discountFocusNode;
+  final ValueChanged<ChargeTab> onOpenChargeModal;
   final ValueChanged<CartItem> onEditWeight;
   final VoidCallback onCheckout;
   final VoidCallback onClearCartRequested;
@@ -20,7 +19,7 @@ class CartPanel extends StatefulWidget {
     super.key,
     required this.controller,
     required this.customerFocusNode,
-    required this.discountFocusNode,
+    required this.onOpenChargeModal,
     required this.onEditWeight,
     required this.onCheckout,
     required this.onClearCartRequested,
@@ -32,7 +31,6 @@ class CartPanel extends StatefulWidget {
 
 class _CartPanelState extends State<CartPanel> {
   late final TextEditingController _customerCtrl;
-  late final TextEditingController _discountCtrl;
   final SmoothDesktopScrollController _cartScrollCtrl =
       SmoothDesktopScrollController();
   String? _lastSelectedCartId;
@@ -41,7 +39,6 @@ class _CartPanelState extends State<CartPanel> {
   void initState() {
     super.initState();
     _customerCtrl = TextEditingController(text: widget.controller.customerName);
-    _discountCtrl = TextEditingController();
     _lastSelectedCartId = widget.controller.selectedCartItem?.productId;
     widget.controller.addListener(_syncControllers);
   }
@@ -50,7 +47,6 @@ class _CartPanelState extends State<CartPanel> {
   void dispose() {
     widget.controller.removeListener(_syncControllers);
     _customerCtrl.dispose();
-    _discountCtrl.dispose();
     _cartScrollCtrl.dispose();
     super.dispose();
   }
@@ -58,12 +54,6 @@ class _CartPanelState extends State<CartPanel> {
   void _syncControllers() {
     if (_customerCtrl.text != widget.controller.customerName) {
       _customerCtrl.text = widget.controller.customerName;
-    }
-    final disc = widget.controller.discount;
-    if (!disc.enabled && _discountCtrl.text.isNotEmpty) {
-      _discountCtrl.clear();
-    } else if (disc.enabled && disc.value > 0 && _discountCtrl.text.isEmpty) {
-      _discountCtrl.text = formatCleanDecimal(disc.value, maxDecimals: 2);
     }
 
     final selId = widget.controller.selectedCartItem?.productId;
@@ -112,6 +102,19 @@ class _CartPanelState extends State<CartPanel> {
     final hasItems = items.isNotEmpty;
     final totals = ctrl.totals;
     final discount = ctrl.discount;
+    final tax = ctrl.tax;
+    final service = ctrl.service;
+
+    String? shortChargeBadge(DiscountState s) {
+      if (!s.enabled || s.value <= 0) return null;
+      if (s.mode == DiscountMode.pct) {
+        return '${formatCleanDecimal(s.value, maxDecimals: 1)}%';
+      }
+      if (s.value >= 1000) {
+        return '${formatCleanDecimal(s.value / 1000, maxDecimals: 1)}k';
+      }
+      return '${s.value.round()}';
+    }
 
     return Container(
       width: 396,
@@ -269,128 +272,55 @@ class _CartPanelState extends State<CartPanel> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // Discount Row
-                if (!discount.enabled)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: InkWell(
-                      onTap: () {
-                        ctrl.enableDiscount();
-                        WidgetsBinding.instance.addPostFrameCallback((_) {
-                          widget.discountFocusNode.requestFocus();
-                        });
-                      },
-                      borderRadius: BorderRadius.circular(6),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          vertical: 3,
-                          horizontal: 2,
-                        ),
-                        child: Text(
-                          '+ Tambah Diskon (${ctrl.shortcutLabel(PosShortcutAction.focusDiscount)})',
-                          style: const TextStyle(
-                            color: PosColors.primary,
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
+                // 3 Icon Action Buttons: Diskon | Tax | Service (opens popup)
+                Row(
+                  children: [
+                    Expanded(
+                      child: _ChargeIconButton(
+                        key: const ValueKey('btn_charge_discount'),
+                        icon: Icons.local_offer_outlined,
+                        label: 'Diskon',
+                        activeBadge: shortChargeBadge(discount),
+                        activeColor: PosColors.danger,
+                        activeBg: PosColors.dangerSoft,
+                        activeBorder: PosColors.dangerBorder,
+                        tooltip:
+                            'Atur Diskon (${ctrl.shortcutLabel(PosShortcutAction.focusDiscount)})',
+                        onTap: () => widget.onOpenChargeModal(ChargeTab.discount),
                       ),
                     ),
-                  )
-                else
-                  Row(
-                    children: [
-                      // Rp / % segmented toggle
-                      Container(
-                        decoration: BoxDecoration(
-                          border: Border.all(color: PosColors.borderStrong),
-                          borderRadius: BorderRadius.circular(7),
-                        ),
-                        clipBehavior: Clip.antiAlias,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            _DiscModeBtn(
-                              label: 'Rp',
-                              active: discount.mode == DiscountMode.rp,
-                              onTap: () => ctrl.setDiscountMode(DiscountMode.rp),
-                            ),
-                            _DiscModeBtn(
-                              label: '%',
-                              active: discount.mode == DiscountMode.pct,
-                              onTap: () => ctrl.setDiscountMode(DiscountMode.pct),
-                            ),
-                          ],
-                        ),
+                    const SizedBox(width: 7),
+                    Expanded(
+                      child: _ChargeIconButton(
+                        key: const ValueKey('btn_charge_tax'),
+                        icon: Icons.receipt_long_outlined,
+                        label: 'Tax',
+                        activeBadge: shortChargeBadge(tax),
+                        activeColor: const Color(0xFF1D4ED8),
+                        activeBg: const Color(0xFFEBF0FF),
+                        activeBorder: const Color(0xFFBFDBFE),
+                        tooltip: 'Atur Pajak / PPN',
+                        onTap: () => widget.onOpenChargeModal(ChargeTab.tax),
                       ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: SizedBox(
-                          height: 32,
-                          child: TextField(
-                            controller: _discountCtrl,
-                            focusNode: widget.discountFocusNode,
-                            keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true,
-                            ),
-                            inputFormatters: [
-                              FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
-                            ],
-                            onChanged: (v) {
-                              ctrl.setDiscountValue(double.tryParse(v) ?? 0);
-                            },
-                            style: PosTheme.numStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                            ),
-                            decoration: InputDecoration(
-                              isDense: true,
-                              hintText: '0',
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 7,
-                              ),
-                              enabledBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(7),
-                                borderSide: const BorderSide(
-                                  color: PosColors.borderStrong,
-                                ),
-                              ),
-                              focusedBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(7),
-                                borderSide: const BorderSide(
-                                  color: PosColors.primary,
-                                  width: 1.5,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
+                    ),
+                    const SizedBox(width: 7),
+                    Expanded(
+                      child: _ChargeIconButton(
+                        key: const ValueKey('btn_charge_service'),
+                        icon: Icons.room_service_outlined,
+                        label: 'Service',
+                        activeBadge: shortChargeBadge(service),
+                        activeColor: PosColors.amber,
+                        activeBg: PosColors.amberSoft,
+                        activeBorder: PosColors.amberBorder,
+                        tooltip: 'Atur Biaya Service',
+                        onTap: () => widget.onOpenChargeModal(ChargeTab.service),
                       ),
-                      const SizedBox(width: 4),
-                      Tooltip(
-                        message: 'Hapus diskon',
-                        child: InkWell(
-                          onTap: () {
-                            _discountCtrl.clear();
-                            ctrl.removeDiscount();
-                          },
-                          borderRadius: BorderRadius.circular(6),
-                          child: const SizedBox(
-                            width: 28,
-                            height: 28,
-                            child: Icon(
-                              Icons.close_rounded,
-                              size: 16,
-                              color: PosColors.textMuted,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+                    ),
+                  ],
+                ),
 
-                const SizedBox(height: 10),
+                const SizedBox(height: 11),
 
                 // Summary Lines
                 Row(
@@ -418,9 +348,11 @@ class _CartPanelState extends State<CartPanel> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text(
-                        'Diskon',
-                        style: TextStyle(
+                      Text(
+                        discount.mode == DiscountMode.pct
+                            ? 'Diskon (${formatCleanDecimal(discount.value, maxDecimals: 1)}%)'
+                            : 'Diskon',
+                        style: const TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w600,
                           color: PosColors.danger,
@@ -432,6 +364,58 @@ class _CartPanelState extends State<CartPanel> {
                           fontSize: 13,
                           fontWeight: FontWeight.w700,
                           color: PosColors.danger,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+                if (totals.serviceAmount > 0) ...[
+                  const SizedBox(height: 5),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        service.mode == DiscountMode.pct
+                            ? 'Service (${formatCleanDecimal(service.value, maxDecimals: 1)}%)'
+                            : 'Service',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: PosColors.textSecondary,
+                        ),
+                      ),
+                      Text(
+                        '+${formatRupiah(totals.serviceAmount)}',
+                        style: PosTheme.numStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: PosColors.text,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+                if (totals.taxAmount > 0) ...[
+                  const SizedBox(height: 5),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        tax.mode == DiscountMode.pct
+                            ? 'Tax / PPN (${formatCleanDecimal(tax.value, maxDecimals: 1)}%)'
+                            : 'Tax / PPN',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: PosColors.textSecondary,
+                        ),
+                      ),
+                      Text(
+                        '+${formatRupiah(totals.taxAmount)}',
+                        style: PosTheme.numStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: PosColors.text,
                         ),
                       ),
                     ],
@@ -922,30 +906,83 @@ class _QtyStepperBtn extends StatelessWidget {
   }
 }
 
-class _DiscModeBtn extends StatelessWidget {
+class _ChargeIconButton extends StatefulWidget {
+  final IconData icon;
   final String label;
-  final bool active;
+  final String? activeBadge;
+  final Color activeColor;
+  final Color activeBg;
+  final Color activeBorder;
+  final String tooltip;
   final VoidCallback onTap;
 
-  const _DiscModeBtn({
+  const _ChargeIconButton({
+    super.key,
+    required this.icon,
     required this.label,
-    required this.active,
+    this.activeBadge,
+    required this.activeColor,
+    required this.activeBg,
+    required this.activeBorder,
+    required this.tooltip,
     required this.onTap,
   });
 
   @override
+  State<_ChargeIconButton> createState() => _ChargeIconButtonState();
+}
+
+class _ChargeIconButtonState extends State<_ChargeIconButton> {
+  bool _hovered = false;
+
+  @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      child: Container(
-        color: active ? PosColors.primary : PosColors.surfaceSubtle,
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
-            color: active ? Colors.white : PosColors.textSecondary,
+    final isActive = widget.activeBadge != null;
+    final bg = isActive
+        ? widget.activeBg
+        : (_hovered ? PosColors.surfaceHover : PosColors.surfaceSubtle);
+    final border = isActive
+        ? widget.activeBorder
+        : (_hovered ? PosColors.primaryBorder : PosColors.border);
+    final fg = isActive
+        ? widget.activeColor
+        : (_hovered ? PosColors.primary : PosColors.textSecondary);
+
+    return Tooltip(
+      message: widget.tooltip,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 130),
+            height: 36,
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(9),
+              border: Border.all(color: border, width: isActive ? 1.4 : 1),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(widget.icon, size: 15, color: fg),
+                const SizedBox(width: 4),
+                Flexible(
+                  child: Text(
+                    isActive ? widget.activeBadge! : widget.label,
+                    overflow: TextOverflow.ellipsis,
+                    style: PosTheme.numStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: fg,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

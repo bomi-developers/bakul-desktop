@@ -1,4 +1,5 @@
 import 'package:bakul_desktop/main.dart';
+import 'package:bakul_desktop/utils/desktop_image_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -32,10 +33,32 @@ void main() {
       expect(find.byKey(const ValueKey('nav_warehouse_stock')), findsOneWidget);
       expect(find.byKey(const ValueKey('nav_daily_report')), findsOneWidget);
 
-      // 1. Checkout flow on Kasir
+      // 1. Checkout flow on Kasir + Diskon / Tax / Service popup
       await tester.tap(find.text('Bayam Hijau Segar'));
       await tester.pump(const Duration(milliseconds: 200));
       expect(find.text('Subtotal (1 item)'), findsOneWidget);
+
+      // Open Tax popup from cart footer icon button, pick 11% PPN & apply
+      await tester.tap(find.byKey(const ValueKey('btn_charge_tax')));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Atur Tax / Pajak (PPN)'), findsOneWidget);
+      await tester.tap(find.text('11% (PPN)'));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.text('Terapkan (Enter)'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.text('Tax / PPN (11%)'), findsOneWidget);
+
+      // Open Service popup, pick 5% & apply
+      await tester.tap(find.byKey(const ValueKey('btn_charge_service')));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Atur Biaya Service'), findsOneWidget);
+      await tester.tap(find.text('5%'));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.text('Terapkan (Enter)'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.text('Service (5%)'), findsOneWidget);
 
       await tester.tap(find.text('Bayar Sekarang'));
       await tester.pump(const Duration(milliseconds: 300));
@@ -45,11 +68,25 @@ void main() {
       await tester.tap(find.textContaining('Transaksi Baru'));
       await tester.pump(const Duration(milliseconds: 300));
 
-      // 2. Data Produk
+      // 2. Data Produk + local image file upload in Produk Baru modal
       await tester.tap(find.byKey(const ValueKey('nav_products')));
       await tester.pump(const Duration(milliseconds: 250));
       expect(find.text('Data Produk'), findsOneWidget);
       expect(find.text('Total Produk'), findsOneWidget);
+
+      DesktopImagePicker.testPickerOverride = () async =>
+          r'D:\Jefri\BakulSayur\bakul-desktop\assets\images\icon-sayur-segar.png';
+      addTearDown(() => DesktopImagePicker.testPickerOverride = null);
+      await tester.tap(find.text('Tambah Produk'));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Unggah Foto'), findsOneWidget);
+      await tester.tap(find.text('Unggah Foto'));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('icon-sayur-segar.png'), findsOneWidget);
+      expect(find.text('Hapus Foto'), findsOneWidget);
+      await tester.tap(find.text('Batal'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
 
       // 3. Data Stok Toko
       await tester.tap(find.byKey(const ValueKey('nav_stock')));

@@ -118,6 +118,7 @@ class DesktopNavRail extends StatelessWidget {
             activeIcon: Icons.qr_code_scanner_rounded,
             tooltip: 'Pengaturan & Tes Scanner',
             active: false,
+            resetHoverOnTap: true,
             onTap: onOpenScanner,
           ),
 
@@ -130,45 +131,18 @@ class DesktopNavRail extends StatelessWidget {
             activeIcon: Icons.help_rounded,
             tooltip: 'Atur Pintasan Keyboard POS ($shortcutsKeyLabel)',
             active: false,
+            preferTooltipBelow: false,
+            resetHoverOnTap: true,
             onTap: onOpenShortcuts,
           ),
 
           const SizedBox(height: 8),
 
-          // Bottom Cashier Profile Avatar (like WhatsApp Desktop bottom-left avatar)
-          Tooltip(
-            message:
-                'Kasir: $cashierName (${activeShift.shortLabel})\nKlik untuk ganti Shift',
-            child: MouseRegion(
-              cursor: SystemMouseCursors.click,
-              child: GestureDetector(
-                onTap: onToggleShift,
-                child: Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: PosColors.primary,
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: activeShift.isShift1
-                          ? PosColors.emeraldLive
-                          : PosColors.amber,
-                      width: 2,
-                    ),
-                  ),
-                  alignment: Alignment.center,
-                  child: Text(
-                    getInitials(cashierName),
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.3,
-                    ),
-                  ),
-                ),
-              ),
-            ),
+          // Bottom Cashier Profile Avatar
+          _ProfileAvatarButton(
+            cashierName: cashierName,
+            activeShift: activeShift,
+            onTap: onToggleShift,
           ),
         ],
       ),
@@ -183,6 +157,8 @@ class _IconNavButton extends StatefulWidget {
   final int badgeCount;
   final Color badgeColor;
   final bool active;
+  final bool preferTooltipBelow;
+  final bool resetHoverOnTap;
   final VoidCallback onTap;
 
   const _IconNavButton({
@@ -193,6 +169,8 @@ class _IconNavButton extends StatefulWidget {
     this.badgeCount = 0,
     this.badgeColor = PosColors.primary,
     required this.active,
+    this.preferTooltipBelow = true,
+    this.resetHoverOnTap = false,
     required this.onTap,
   });
 
@@ -201,102 +179,202 @@ class _IconNavButton extends StatefulWidget {
 }
 
 class _IconNavButtonState extends State<_IconNavButton> {
-  bool _hovered = false;
+  final ValueNotifier<bool> _hovered = ValueNotifier<bool>(false);
+
+  @override
+  void dispose() {
+    _hovered.dispose();
+    super.dispose();
+  }
+
+  void _handleTap() {
+    if (widget.resetHoverOnTap) {
+      _hovered.value = false;
+    }
+    widget.onTap();
+  }
 
   @override
   Widget build(BuildContext context) {
     final active = widget.active;
 
-    return Tooltip(
-      message: widget.tooltip,
-      preferBelow: false,
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
-        child: GestureDetector(
-          onTap: widget.onTap,
-          child: SizedBox(
-            width: 60,
-            height: 44,
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                // Left active indicator bar (Windows 11 / WhatsApp Desktop style)
-                Positioned(
-                  left: 3,
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 150),
-                    width: 3.5,
-                    height: active ? 20 : 0,
-                    decoration: BoxDecoration(
-                      color: PosColors.primary,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                  ),
+    return SizedBox(
+      width: 60,
+      height: 44,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          // Left active indicator bar (Windows 11 / WhatsApp Desktop style)
+          Positioned(
+            left: 3,
+            child: IgnorePointer(
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 150),
+                width: 3.5,
+                height: active ? 20 : 0,
+                decoration: BoxDecoration(
+                  color: PosColors.primary,
+                  borderRadius: BorderRadius.circular(999),
                 ),
+              ),
+            ),
+          ),
 
-                // Circular / Squircle Icon Container
-                AnimatedContainer(
-                  duration: const Duration(milliseconds: 140),
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    color: active
+          // Exact 42x42 hit target with MouseRegion + Tooltip (no gap flicker)
+          Tooltip(
+            message: widget.tooltip,
+            preferBelow: widget.preferTooltipBelow,
+            verticalOffset: 24,
+            waitDuration: const Duration(milliseconds: 350),
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              hitTestBehavior: HitTestBehavior.opaque,
+              onEnter: (_) => _hovered.value = true,
+              onExit: (_) => _hovered.value = false,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: _handleTap,
+                child: ValueListenableBuilder<bool>(
+                  valueListenable: _hovered,
+                  builder: (_, isHovered, _) {
+                    final bgColor = active
                         ? PosColors.surface
-                        : (_hovered
+                        : (isHovered
                             ? PosColors.chromeHover
-                            : Colors.transparent),
-                    borderRadius: BorderRadius.circular(12),
-                    border: active
-                        ? Border.all(
-                            color: PosColors.primaryBorder.withValues(alpha: 0.9),
-                          )
-                        : null,
-                    boxShadow: active ? PosTheme.shadowSm : null,
-                  ),
-                  alignment: Alignment.center,
-                  child: Icon(
-                    active ? widget.activeIcon : widget.icon,
-                    size: 21,
-                    color: active
+                            : Colors.transparent);
+                    final borderColor = active
+                        ? PosColors.primaryBorder.withValues(alpha: 0.9)
+                        : Colors.transparent;
+                    final iconColor = active
                         ? PosColors.primary
-                        : (_hovered ? PosColors.text : PosColors.textSecondary),
-                  ),
-                ),
+                        : (isHovered ? PosColors.text : PosColors.textSecondary);
 
-                // Corner Alert Badge (like WhatsApp unread count)
-                if (widget.badgeCount > 0)
-                  Positioned(
-                    top: 2,
-                    right: 7,
-                    child: Container(
-                      constraints: const BoxConstraints(
-                        minWidth: 18,
-                        minHeight: 18,
-                      ),
-                      padding: const EdgeInsets.symmetric(horizontal: 4.5),
+                    return Container(
+                      width: 42,
+                      height: 42,
                       decoration: BoxDecoration(
-                        color: widget.badgeColor,
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(
-                          color: PosColors.chrome,
-                          width: 2,
-                        ),
+                        color: bgColor,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: borderColor, width: 1),
+                        boxShadow: active ? PosTheme.shadowSm : null,
                       ),
                       alignment: Alignment.center,
-                      child: Text(
-                        widget.badgeCount > 99 ? '99+' : '${widget.badgeCount}',
-                        style: PosTheme.numStyle(
-                          fontSize: 9.5,
-                          fontWeight: FontWeight.w800,
-                          color: Colors.white,
-                        ),
+                      child: Icon(
+                        active ? widget.activeIcon : widget.icon,
+                        size: 21,
+                        color: iconColor,
                       ),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+
+          // Non-blocking Corner Alert Badge (never steals hover from button)
+          if (widget.badgeCount > 0)
+            Positioned(
+              top: 2,
+              right: 7,
+              child: IgnorePointer(
+                child: Container(
+                  height: 18,
+                  constraints: const BoxConstraints(minWidth: 18),
+                  padding: const EdgeInsets.symmetric(horizontal: 4.5),
+                  decoration: BoxDecoration(
+                    color: widget.badgeColor,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: PosColors.chrome,
+                      width: 2,
                     ),
                   ),
-              ],
+                  alignment: Alignment.center,
+                  child: Text(
+                    widget.badgeCount > 99 ? '99+' : '${widget.badgeCount}',
+                    style: PosTheme.numStyle(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ProfileAvatarButton extends StatefulWidget {
+  final String cashierName;
+  final ShiftInfo activeShift;
+  final VoidCallback onTap;
+
+  const _ProfileAvatarButton({
+    required this.cashierName,
+    required this.activeShift,
+    required this.onTap,
+  });
+
+  @override
+  State<_ProfileAvatarButton> createState() => _ProfileAvatarButtonState();
+}
+
+class _ProfileAvatarButtonState extends State<_ProfileAvatarButton> {
+  final ValueNotifier<bool> _hovered = ValueNotifier<bool>(false);
+
+  @override
+  void dispose() {
+    _hovered.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message:
+          'Kasir: ${widget.cashierName} (${widget.activeShift.shortLabel})\nKlik untuk ganti Shift',
+      preferBelow: false,
+      verticalOffset: 24,
+      waitDuration: const Duration(milliseconds: 350),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        hitTestBehavior: HitTestBehavior.opaque,
+        onEnter: (_) => _hovered.value = true,
+        onExit: (_) => _hovered.value = false,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: ValueListenableBuilder<bool>(
+            valueListenable: _hovered,
+            builder: (_, isHovered, _) {
+              return Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: isHovered ? PosColors.primaryHover : PosColors.primary,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: widget.activeShift.isShift1
+                        ? PosColors.emeraldLive
+                        : PosColors.amber,
+                    width: 2,
+                  ),
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  getInitials(widget.cashierName),
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.3,
+                  ),
+                ),
+              );
+            },
           ),
         ),
       ),

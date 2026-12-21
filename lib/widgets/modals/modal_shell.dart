@@ -9,22 +9,11 @@ Future<T?> showPosModal<T>({
     context: context,
     barrierDismissible: true,
     barrierLabel: 'Tutup dialog',
-    barrierColor: const Color(0x8A101A14),
-    transitionDuration: const Duration(milliseconds: 140),
+    barrierColor: const Color(0x88101A14),
+    transitionDuration: const Duration(milliseconds: 90),
     pageBuilder: (ctx, _, _) => RepaintBoundary(child: builder(ctx)),
     transitionBuilder: (ctx, anim, _, child) {
-      final curved = CurvedAnimation(
-        parent: anim,
-        curve: Curves.easeOutCubic,
-        reverseCurve: Curves.easeInCubic,
-      );
-      return FadeTransition(
-        opacity: curved,
-        child: ScaleTransition(
-          scale: Tween<double>(begin: 0.97, end: 1.0).animate(curved),
-          child: child,
-        ),
-      );
+      return FadeTransition(opacity: anim, child: child);
     },
   );
 }
@@ -67,13 +56,13 @@ class PosModalShell extends StatelessWidget {
               ),
               boxShadow: const [
                 BoxShadow(
-                  color: Color(0x2416211B),
-                  blurRadius: 24,
-                  offset: Offset(0, 12),
+                  color: Color(0x2216211B),
+                  blurRadius: 16,
+                  offset: Offset(0, 8),
                 ),
               ],
             ),
-            clipBehavior: Clip.antiAlias,
+            clipBehavior: Clip.hardEdge,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
