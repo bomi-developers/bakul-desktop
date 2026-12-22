@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'screens/pos_screen.dart';
+import 'state/pos_controller.dart';
 import 'theme/pos_theme.dart';
 
 void main() {
@@ -8,7 +9,14 @@ void main() {
 }
 
 class SayurSegarPosApp extends StatelessWidget {
-  const SayurSegarPosApp({super.key});
+  final PosController? controller;
+  final bool useDemoMode;
+
+  const SayurSegarPosApp({
+    super.key,
+    this.controller,
+    this.useDemoMode = false,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -16,7 +24,10 @@ class SayurSegarPosApp extends StatelessWidget {
       title: 'Sayur Segar POS - Kasir Retail',
       debugShowCheckedModeBanner: false,
       theme: PosTheme.build(),
-      home: const PosScreen(),
+      home: PosScreen(
+        controller: controller,
+        useDemoMode: useDemoMode,
+      ),
     );
   }
 }

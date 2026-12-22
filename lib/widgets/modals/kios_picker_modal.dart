@@ -18,16 +18,35 @@ class KiosPickerModal extends StatefulWidget {
 }
 
 class _KiosPickerModalState extends State<KiosPickerModal> {
-  late String _selectedId;
+  String _selectedId = '';
+  bool _reloading = false;
 
   @override
   void initState() {
     super.initState();
     _selectedId = widget.controller.activeKios?.id ??
-        widget.controller.kiosList.first.id;
+        (widget.controller.kiosList.isNotEmpty
+            ? widget.controller.kiosList.first.id
+            : '');
+  }
+
+  Future<void> _reloadKios() async {
+    if (_reloading) return;
+    setState(() => _reloading = true);
+    await widget.controller.refreshMasterDataNow(
+      successLabel: 'Daftar kios berhasil dimuat',
+    );
+    if (!mounted) return;
+    setState(() {
+      _reloading = false;
+      if (_selectedId.isEmpty && widget.controller.kiosList.isNotEmpty) {
+        _selectedId = widget.controller.kiosList.first.id;
+      }
+    });
   }
 
   void _confirm() {
+    if (widget.controller.kiosList.isEmpty) return;
     final chosen = widget.controller.kiosList.firstWhere(
       (k) => k.id == _selectedId,
       orElse: () => widget.controller.kiosList.first,
@@ -88,6 +107,47 @@ class _KiosPickerModalState extends State<KiosPickerModal> {
                 ),
               ),
             ],
+            if (ctrl.kiosList.isEmpty)
+              Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: PosColors.surfaceSubtle,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: PosColors.border),
+                ),
+                child: Column(
+                  children: [
+                    const Icon(
+                      Icons.storefront_outlined,
+                      size: 32,
+                      color: PosColors.textMuted,
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Daftar kios belum tersedia',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Pastikan server backend aktif lalu muat ulang daftar kios.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: PosColors.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    PosSecondaryBtn(
+                      label: _reloading ? 'Memuat...' : 'Muat Ulang Kios',
+                      icon: Icons.refresh_rounded,
+                      onTap: _reloading ? null : _reloadKios,
+                    ),
+                  ],
+                ),
+              ),
             ...ctrl.kiosList.map((kios) {
               final selected = _selectedId == kios.id;
               final isCurrent = ctrl.activeKios?.id == kios.id;
@@ -236,7 +296,7 @@ class _KiosPickerModalState extends State<KiosPickerModal> {
           PosPrimaryBtn(
             label: widget.mandatory ? 'Mulai Kasir di Kios Ini' : 'Gunakan Kios Ini',
             icon: Icons.check_circle_outline_rounded,
-            onTap: _confirm,
+            onTap: ctrl.kiosList.isEmpty ? null : _confirm,
           ),
         ],
       ),

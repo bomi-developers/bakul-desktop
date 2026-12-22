@@ -1,8 +1,16 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
+import '../config/api_config.dart';
 import '../data/default_products.dart';
+import '../models/api_dtos.dart';
 import '../models/pos_models.dart';
 import '../models/shortcut_config.dart';
+import '../repositories/api_pos_repository.dart';
+import '../repositories/mock_pos_repository.dart';
+import '../repositories/pos_repository.dart';
+import '../services/api_exception.dart';
+import '../services/local_storage.dart';
+import '../services/sync_engine.dart';
 import '../utils/formatters.dart';
 
 enum ScannerFlashState { idle, success, error }
@@ -20,32 +28,129 @@ class LoginAttemptResult {
 }
 
 class PosController extends ChangeNotifier {
+  final PosRepository repository;
+  final LocalStorage storage;
+  late final SyncEngine syncEngine;
+
   PosController({
+    PosRepository? repository,
+    LocalStorage? storage,
+    EmployeeUser? initialUser,
+    KiosLocation? initialKios,
+    bool autoInitialize = true,
+  })  : repository = repository ?? ApiPosRepository(),
+        storage = storage ?? DiskLocalStorage() {
+    _initDefaults(initialUser: initialUser, initialKios: initialKios);
+    _setupSyncEngine();
+    if (autoInitialize) {
+      unawaited(initialize());
+    }
+  }
+
+  /// Deterministic in-memory demo/test factory (no live server required).
+  factory PosController.demo({
+    MockPosRepository? repository,
+    MemoryLocalStorage? storage,
     EmployeeUser? initialUser,
     KiosLocation? initialKios,
   }) {
-    _users = List<EmployeeUser>.from(kDemoUsers);
-    _kiosList = List<KiosLocation>.from(kDemoKiosList);
-    _paymentMethods = List<PaymentMethodOption>.from(kDemoPaymentMethods);
-    _customers = createDemoCustomers();
-    _products = List<Product>.from(kDefaultProducts);
-    _transactions = createDemoTransactions();
-    _stockLogs = createDemoStockLogs();
-    _warehouseRequests = createDemoWarehouseRequests();
+    return PosController(
+      repository: repository ?? MockPosRepository(),
+      storage: storage ?? MemoryLocalStorage(),
+      initialUser: initialUser,
+      initialKios: initialKios,
+      autoInitialize: false,
+    );
+  }
+
+  void _initDefaults({
+    EmployeeUser? initialUser,
+    KiosLocation? initialKios,
+  }) {
     _shortcuts = Map<PosShortcutAction, ShortcutCombo>.from(_defaultShortcuts);
-    _trxCounter = 113;
-    _requestCounter = _warehouseRequests.length + 1;
-    _selectedPaymentMethodId = _paymentMethods.first.id;
+    _serverUrl = repository.baseUrl;
+
+    if (repository.isDemoMode) {
+      _users = List<EmployeeUser>.from(kDemoUsers);
+      _kiosList = List<KiosLocation>.from(kDemoKiosList);
+      _paymentMethods = List<PaymentMethodOption>.from(kDemoPaymentMethods);
+      _customers = List<Customer>.from(createDemoCustomers());
+      _products = List<Product>.from(kDefaultProducts);
+      _syncedTransactions = List<TransactionRecord>.from(createDemoTransactions());
+      _stockLogs = List<StockMutationLog>.from(createDemoStockLogs());
+      _warehouseRequests = List<WarehouseRequest>.from(createDemoWarehouseRequests());
+      _trxCounter = 113;
+      _requestCounter = _warehouseRequests.length + 1;
+      _selectedPaymentMethodId = _paymentMethods.first.id;
+      _connectionStatus = ConnectionStatus.online;
+    } else {
+      _users = [];
+      _kiosList = [];
+      _paymentMethods = [
+        const PaymentMethodOption(
+          id: '1',
+          code: 'TUNAI',
+          name: 'Tunai',
+          isCash: true,
+          description: 'Pembayaran uang tunai langsung di kasir',
+        ),
+      ];
+      _customers = [];
+      _products = [];
+      _syncedTransactions = [];
+      _stockLogs = [];
+      _warehouseRequests = [];
+      _trxCounter = 1;
+      _requestCounter = 1;
+      _selectedPaymentMethodId = _paymentMethods.first.id;
+      _connectionStatus = ConnectionStatus.loading;
+    }
 
     if (initialUser != null) {
       _currentUser = initialUser;
       _loggedInAt = DateTime.now();
       if (initialKios != null) {
         _activeKios = initialKios;
-        _products = productsForKios(initialKios.id);
+        if (repository.isDemoMode) {
+          _products = productsForKios(initialKios.id);
+        }
       } else {
         _needsKiosSelection = true;
       }
+    }
+  }
+
+  void _setupSyncEngine() {
+    repository.setOnUnauthorized(() {
+      if (_currentUser != null && !_sessionExpired) {
+        triggerSessionExpired();
+      }
+    });
+
+    syncEngine = SyncEngine(
+      repository: repository,
+      storage: storage,
+      onMasterDataRefreshed: _handleMasterDataRefreshed,
+      onTransactionSynced: _handleTransactionSynced,
+      onTransactionFailed: _handleTransactionFailed,
+      onCustomerSynced: _handleCustomerSynced,
+      onConnectivityChanged: _handleConnectivityChanged,
+      onUnauthorized: () {
+        if (_currentUser != null && !_sessionExpired) {
+          triggerSessionExpired();
+        }
+      },
+      onQueueChanged: () {
+        if (!_disposed) notifyListeners();
+      },
+    );
+
+    if (_currentUser != null) {
+      syncEngine.updateContext(
+        isAuthenticated: true,
+        activeKiosId: _activeKios?.id,
+        knownMethods: _paymentMethods,
+      );
     }
   }
 
@@ -54,7 +159,7 @@ class PosController extends ChangeNotifier {
   late List<PaymentMethodOption> _paymentMethods;
   late List<Customer> _customers;
   late List<Product> _products;
-  late List<TransactionRecord> _transactions;
+  late List<TransactionRecord> _syncedTransactions;
   late List<StockMutationLog> _stockLogs;
   late List<WarehouseRequest> _warehouseRequests;
   final Map<PosShortcutAction, ShortcutCombo> _defaultShortcuts =
@@ -64,19 +169,22 @@ class PosController extends ChangeNotifier {
   final List<CartItem> _cart = [];
   final List<PosToastMessage> _toasts = [];
 
-  // Auth, Server URL, Kios & Connection state (in-memory UI prototype)
-  String _serverUrl = kDefaultServerUrl;
+  String _serverUrl = ApiConfig.defaultBaseUrl;
+  String? _authToken;
   EmployeeUser? _currentUser;
   DateTime? _loggedInAt;
   KiosLocation? _activeKios;
   bool _needsKiosSelection = false;
   ConnectionStatus _connectionStatus = ConnectionStatus.online;
   bool _isSyncing = false;
+  bool _isInitializing = false;
   bool _sessionExpired = false;
+  bool _disposed = false;
 
   AppPage _currentPage = AppPage.pos;
   int _requestCounter = 4;
   int _trxCounter = 113;
+  int _localOffSeq = 1;
   int _toastSeq = 0;
   String _activeCategory = 'all';
   String _searchQuery = '';
@@ -94,35 +202,259 @@ class PosController extends ChangeNotifier {
   DiscountState _service = const DiscountState(mode: DiscountMode.pct);
   late String _selectedPaymentMethodId;
 
+  // Cached remote daily report snapshot (keyed by YYYY-MM-DD|cashierId)
+  LaporanKasirHarianDto? _remoteDailyReport;
+  String? _remoteDailyReportKey;
+
   Timer? _flashTimer;
   Timer? _highlightTimer;
   Timer? _syncTimer;
   final Map<int, Timer> _toastTimers = {};
 
-  // Auth & Environment Getters
+  // ==================== INITIALIZATION ====================
+
+  /// Hydrates local session, master data cache, and pending offline queues from disk,
+  /// then validates connectivity and refreshes stale master data in the background.
+  Future<void> initialize() async {
+    if (_disposed) return;
+    _isInitializing = true;
+    notifyListeners();
+
+    try {
+      await syncEngine.init();
+      _serverUrl = await storage.loadServerUrl();
+      repository.setBaseUrl(_serverUrl);
+
+      final savedHeld = await storage.loadHeldOrders();
+      if (savedHeld.isNotEmpty) {
+        _heldOrders
+          ..clear()
+          ..addAll(savedHeld);
+      }
+
+      if (!repository.isDemoMode) {
+        final cachedKios = await storage.loadKiosList();
+        if (cachedKios.isNotEmpty) _kiosList = cachedKios;
+
+        final cachedMethods = await storage.loadPaymentMethods();
+        if (cachedMethods.isNotEmpty) {
+          _paymentMethods = cachedMethods;
+          _selectedPaymentMethodId = _paymentMethods.first.id;
+        }
+
+        final cachedCustomers = await storage.loadCustomers();
+        if (cachedCustomers.isNotEmpty) _customers = cachedCustomers;
+
+        final cachedTx = await storage.loadCachedTransactions();
+        if (cachedTx.isNotEmpty) _syncedTransactions = cachedTx;
+
+        final session = await storage.loadSession();
+        if (session.hasSession) {
+          _authToken = session.token;
+          repository.setAuthToken(session.token);
+          _currentUser = session.user;
+          _loggedInAt = DateTime.now();
+          _activeKios = session.activeKios;
+          _needsKiosSelection = session.activeKios == null;
+
+          if (_activeKios != null) {
+            final cachedProducts =
+                await storage.loadProductsForKios(_activeKios!.id);
+            if (cachedProducts.isNotEmpty) {
+              _products = syncEngine.applyPendingStockDeductions(
+                cachedProducts,
+                _activeKios!.id,
+              );
+            }
+          }
+
+          syncEngine.updateContext(
+            isAuthenticated: true,
+            activeKiosId: _activeKios?.id,
+            knownMethods: _paymentMethods,
+          );
+        }
+      }
+    } finally {
+      _isInitializing = false;
+      if (!_disposed) notifyListeners();
+    }
+
+    // Background network check & sync without blocking startup UI
+    if (!repository.isDemoMode && !_disposed) {
+      if (_currentUser != null) {
+        unawaited(_verifySessionAndSyncOnStartup());
+      } else {
+        unawaited(checkServerConnection());
+      }
+    }
+  }
+
+  Future<void> _verifySessionAndSyncOnStartup() async {
+    if (_disposed || _currentUser == null) return;
+    try {
+      final freshUser = await repository.fetchMe();
+      if (_disposed) return;
+      _currentUser = freshUser;
+      _connectionStatus = ConnectionStatus.online;
+      if (_authToken != null) {
+        await storage.saveSession(
+          token: _authToken!,
+          user: freshUser,
+          activeKios: _activeKios,
+        );
+      }
+      notifyListeners();
+
+      // Flush offline queue first, then refresh master data if stale or empty
+      if (syncEngine.pendingCount > 0 || syncEngine.pendingCustomers.isNotEmpty) {
+        await syncEngine.flushQueue();
+      }
+      if (_products.isEmpty ||
+          _kiosList.isEmpty ||
+          syncEngine.isMasterDataStale()) {
+        await syncEngine.refreshMasterData(silent: true);
+      }
+    } on ApiException catch (e) {
+      if (_disposed) return;
+      if (e.isUnauthorized) {
+        triggerSessionExpired();
+      } else if (e.isRetryable) {
+        // Stay logged in offline using cached local master data!
+        _connectionStatus = ConnectionStatus.offline;
+        notifyListeners();
+      }
+    }
+  }
+
+  // ==================== SYNC ENGINE CALLBACKS ====================
+
+  void _handleMasterDataRefreshed(MasterDataSnapshot snapshot) {
+    if (_disposed) return;
+    if (snapshot.kiosList.isNotEmpty) {
+      _kiosList = List<KiosLocation>.from(snapshot.kiosList);
+      if (_activeKios != null) {
+        final match = _kiosList.where((k) => k.id == _activeKios!.id);
+        if (match.isNotEmpty) _activeKios = match.first;
+      }
+    }
+    if (snapshot.paymentMethods.isNotEmpty) {
+      _paymentMethods = List<PaymentMethodOption>.from(snapshot.paymentMethods);
+      if (!_paymentMethods.any((m) => m.id == _selectedPaymentMethodId)) {
+        _selectedPaymentMethodId = _paymentMethods.first.id;
+      }
+    }
+
+    // Merge server customers with any still-pending offline-created customers
+    final pendingLocalCustomers =
+        _customers.where((c) => c.isPendingSync).toList();
+    _customers = [...pendingLocalCustomers, ...snapshot.customers];
+
+    if (_activeKios != null && snapshot.products.isNotEmpty) {
+      _products = syncEngine.applyPendingStockDeductions(
+        snapshot.products,
+        _activeKios!.id,
+      );
+    }
+    notifyListeners();
+  }
+
+  void _handleTransactionSynced(TransactionRecord synced, String? localId) {
+    if (_disposed) return;
+    // Remove any previous copy with same serverId or localId
+    _syncedTransactions.removeWhere(
+      (t) =>
+          (synced.serverId != null && t.serverId == synced.serverId) ||
+          (localId != null && (t.localId == localId || t.id == localId)),
+    );
+    _syncedTransactions.insert(0, synced);
+    unawaited(storage.saveCachedTransactions(_syncedTransactions));
+    notifyListeners();
+  }
+
+  void _handleTransactionFailed(TransactionRecord failed) {
+    if (_disposed) return;
+    showToast(
+      'Transaksi ${failed.id} gagal sinkron: ${failed.syncError ?? 'Ditolak server'}',
+      isError: true,
+      duration: const Duration(milliseconds: 4500),
+    );
+    notifyListeners();
+  }
+
+  void _handleCustomerSynced(String localCustomerId, Customer syncedCustomer) {
+    if (_disposed) return;
+    final idx = _customers.indexWhere((c) => c.id == localCustomerId);
+    if (idx != -1) {
+      _customers[idx] = syncedCustomer;
+    } else if (!_customers.any((c) => c.id == syncedCustomer.id)) {
+      _customers.insert(0, syncedCustomer);
+    }
+    if (_selectedCustomer?.id == localCustomerId) {
+      _selectedCustomer = syncedCustomer;
+    }
+    unawaited(storage.saveCustomers(_customers));
+    notifyListeners();
+  }
+
+  void _handleConnectivityChanged(bool isOnline) {
+    if (_disposed || _sessionExpired) return;
+    final next = isOnline ? ConnectionStatus.online : ConnectionStatus.offline;
+    if (_connectionStatus != next) {
+      _connectionStatus = next;
+      notifyListeners();
+    }
+  }
+
+  // ==================== GETTERS ====================
+
+  bool get isDemoMode => repository.isDemoMode;
+  bool get isInitializing => _isInitializing;
   String get serverUrl => _serverUrl;
   EmployeeUser? get currentUser => _currentUser;
   bool get isAuthenticated => _currentUser != null;
   DateTime? get loggedInAt => _loggedInAt;
   KiosLocation? get activeKios => _activeKios;
   bool get needsKiosSelection => _needsKiosSelection;
-  ConnectionStatus get connectionStatus => _connectionStatus;
-  bool get isSyncing => _isSyncing;
+  ConnectionStatus get connectionStatus =>
+      (syncEngine.isFlushing || syncEngine.isRefreshingMaster || _isSyncing)
+          ? ConnectionStatus.loading
+          : _connectionStatus;
+  bool get isOffline => _connectionStatus == ConnectionStatus.offline;
+  bool get isSyncing =>
+      _isSyncing || syncEngine.isFlushing || syncEngine.isRefreshingMaster;
   bool get sessionExpired => _sessionExpired;
+
   List<EmployeeUser> get demoUsers => List.unmodifiable(_users);
   List<KiosLocation> get kiosList => List.unmodifiable(_kiosList);
   List<Customer> get customers => List.unmodifiable(_customers);
   List<PaymentMethodOption> get paymentMethods =>
       List.unmodifiable(_paymentMethods);
 
+  // Sync & Queue Getters
+  List<TransactionRecord> get pendingTransactions =>
+      syncEngine.pendingTransactions;
+  int get pendingTransactionCount => syncEngine.pendingCount;
+  int get failedTransactionCount => syncEngine.failedCount;
+  int get totalUnsyncedCount => syncEngine.totalUnsyncedCount;
+  int get masterRefreshMinutes => syncEngine.masterRefreshMinutes;
+  DateTime? get lastMasterRefreshAt => syncEngine.lastMasterRefreshAt;
+  DateTime? get nextScheduledRefreshAt => syncEngine.nextScheduledRefreshAt;
+  LaporanKasirHarianDto? get remoteDailyReport => _remoteDailyReport;
+
   String get cashierName => _currentUser?.name ?? 'Kasir';
   String get cashierId => _currentUser?.id ?? 'u-kasir-1';
   UserRole get currentRole => _currentUser?.role ?? UserRole.kasir;
   bool get isAdmin => currentRole.isAdmin;
 
-  // Existing Data Getters
   List<Product> get products => List.unmodifiable(_products);
-  List<TransactionRecord> get transactions => List.unmodifiable(_transactions);
+
+  /// Combined view: unsynced local queued transactions (newest first) + synced history.
+  List<TransactionRecord> get transactions {
+    final pendingReversed = syncEngine.pendingTransactions.reversed.toList();
+    return List.unmodifiable([...pendingReversed, ..._syncedTransactions]);
+  }
+
   List<StockMutationLog> get stockLogs => List.unmodifiable(_stockLogs);
   List<WarehouseRequest> get warehouseRequests =>
       List.unmodifiable(_warehouseRequests);
@@ -170,118 +502,269 @@ class PosController extends ChangeNotifier {
       .where((r) => r.status != RequestStatus.received)
       .length;
 
-  String get currentOrderCode =>
-      'INV-2026-${_trxCounter.toString().padLeft(4, '0')}';
+  String get currentOrderCode => repository.isDemoMode
+      ? 'INV-2026-${_trxCounter.toString().padLeft(4, '0')}'
+      : 'POS-${_localOffSeq.toString().padLeft(4, '0')}';
 
-  // Unique cashiers for Admin filter in Daily Report
   List<({String id, String name})> get knownCashiers {
     final map = <String, String>{};
+    if (_remoteDailyReport != null) {
+      for (final c in _remoteDailyReport!.pilihanKasir) {
+        map[c.id.toString()] = c.nama;
+      }
+    }
     for (final u in _users) {
       if (u.role.canAccessPos) {
         map[u.id] = u.name;
       }
     }
-    for (final t in _transactions) {
+    for (final t in transactions) {
       map[t.cashierId] = t.cashierName;
     }
     return map.entries.map((e) => (id: e.key, name: e.value)).toList();
   }
 
-  // Server URL settings (in-memory UI)
-  void setServerUrl(String url) {
-    final clean = url.trim().replaceAll(RegExp(r'/+$'), '');
-    if (clean.isEmpty) return;
+  // ==================== SERVER & SYNC CONTROLS ====================
+
+  Future<void> setServerUrl(String url) async {
+    final clean = ApiConfig.normalizeBaseUrl(url);
     _serverUrl = clean;
+    repository.setBaseUrl(clean);
+    await storage.saveServerUrl(clean);
     notifyListeners();
     showToast('Server URL diperbarui ke $_serverUrl');
+    if (!repository.isDemoMode) {
+      unawaited(checkServerConnection());
+    }
   }
 
-  // Auth Actions (in-memory UI prototype)
-  LoginAttemptResult login({
+  Future<({bool ok, int? latencyMs, String message})> testServerConnection(
+    String rawUrl,
+  ) async {
+    try {
+      final ms = await repository.pingServer(customBaseUrl: rawUrl);
+      return (
+        ok: true,
+        latencyMs: ms,
+        message: 'Terhubung ke server API ($ms ms).',
+      );
+    } on ApiException catch (e) {
+      return (ok: false, latencyMs: null, message: e.detailedMessage);
+    }
+  }
+
+  Future<bool> checkServerConnection() async {
+    try {
+      await repository.pingServer();
+      if (!_disposed && !_sessionExpired) {
+        _connectionStatus = ConnectionStatus.online;
+        notifyListeners();
+      }
+      return true;
+    } on ApiException {
+      if (!_disposed && !_sessionExpired) {
+        _connectionStatus = ConnectionStatus.offline;
+        notifyListeners();
+      }
+      return false;
+    }
+  }
+
+  Future<void> setMasterRefreshMinutes(int minutes) async {
+    await syncEngine.setMasterRefreshInterval(minutes);
+    showToast('Interval refresh master diatur ke $minutes menit');
+    notifyListeners();
+  }
+
+  Future<void> refreshMasterDataNow({String? successLabel}) async {
+    if (!isAuthenticated) return;
+    final snap = await syncEngine.refreshMasterData();
+    if (_disposed) return;
+    if (snap != null) {
+      showToast(successLabel ?? 'Data master & stok kios berhasil diperbarui');
+    } else if (_connectionStatus == ConnectionStatus.offline) {
+      showToast(
+        'Server offline — menampilkan data master dari cache lokal',
+        isError: true,
+      );
+    }
+  }
+
+  Future<SyncFlushResult> syncPendingQueueNow({bool showFeedback = true}) async {
+    if (!isAuthenticated) return const SyncFlushResult();
+    final res = await syncEngine.flushQueue();
+    if (_disposed) return res;
+    if (showFeedback) {
+      if (res.syncedTransactions > 0) {
+        showToast(
+          '${res.syncedTransactions} transaksi offline berhasil disinkronkan ke server',
+        );
+      } else if (res.offlineDetected) {
+        showToast(
+          'Belum ada koneksi internet — ${res.remainingPending} transaksi tetap aman di antrean lokal',
+          isError: true,
+        );
+      } else if (res.failedTransactions > 0) {
+        showToast(
+          '${res.failedTransactions} transaksi gagal validasi server — periksa detail antrean',
+          isError: true,
+        );
+      } else if (res.remainingPending == 0) {
+        showToast('Semua transaksi sudah tersinkron dengan server');
+      }
+    }
+    return res;
+  }
+
+  Future<void> retryFailedTransaction(String localId) async {
+    final res = await syncEngine.retryFailedTransaction(localId);
+    if (_disposed) return;
+    if (res.syncedTransactions > 0) {
+      showToast('Transaksi berhasil dikirim ulang ke server');
+    }
+  }
+
+  Future<void> retryAllFailedTransactions() async {
+    final res = await syncEngine.retryAllFailed();
+    if (_disposed) return;
+    if (res.syncedTransactions > 0) {
+      showToast('${res.syncedTransactions} transaksi gagal berhasil disinkronkan');
+    }
+  }
+
+  Future<void> discardQueuedTransaction(String localId) async {
+    await syncEngine.discardQueuedTransaction(localId);
+    showToast('Transaksi dihapus dari antrean lokal');
+    notifyListeners();
+  }
+
+  // ==================== AUTH ACTIONS ====================
+
+  /// Asynchronous login against backend API (or MockPosRepository in demo mode).
+  Future<LoginAttemptResult> loginAsync({
     required String username,
     required String password,
-  }) {
-    final u = username.trim().toLowerCase();
+  }) async {
+    final u = username.trim();
     final p = password.trim();
 
     if (u.isEmpty || p.isEmpty) {
       return const LoginAttemptResult(
         success: false,
-        errorMessage: 'Username dan password wajib diisi.',
+        errorMessage: 'Email / username dan password wajib diisi.',
       );
     }
 
-    EmployeeUser? matched;
-    for (final user in _users) {
-      if (user.username.toLowerCase() == u || user.email.toLowerCase() == u) {
-        matched = user;
-        break;
-      }
-    }
-
-    if (matched == null || matched.password != p) {
+    if (repository is MockPosRepository &&
+        _connectionStatus == ConnectionStatus.offline) {
       return const LoginAttemptResult(
         success: false,
-        errorMessage: 'Username atau password salah. Coba akun demo di bawah.',
-      );
-    }
-
-    // Role Guard: Gudang accounts are forbidden from entering POS Cashier mode
-    if (!matched.role.canAccessPos) {
-      return const LoginAttemptResult(
-        success: false,
-        blockedByRole: true,
         errorMessage:
-            'Akses ditolak: Akun dengan role Gudang tidak dapat masuk ke mode Kasir Kios. Silakan gunakan Web Backoffice (bakul-backend-web).',
+            'Tidak terhubung ke server & jaringan (Disconnected). Periksa koneksi lalu coba lagi.',
       );
     }
 
-    _currentUser = matched;
-    _loggedInAt = DateTime.now();
-    _sessionExpired = false;
-    _connectionStatus = ConnectionStatus.online;
-    _currentPage = AppPage.pos;
-    _activeKios = null;
-    _needsKiosSelection = true;
-    resetCurrentCart(silent: true);
-    notifyListeners();
-    return const LoginAttemptResult(success: true);
+    try {
+      final session = await repository.login(email: u, password: p);
+
+      // Role / Permission Guard: block Gudang or accounts without retail POS permission
+      if (!session.user.canAccessPos) {
+        unawaited(repository.logout().catchError((_) {}));
+        return const LoginAttemptResult(
+          success: false,
+          blockedByRole: true,
+          errorMessage:
+              'Akses ditolak: Akun dengan role Gudang tidak dapat masuk ke mode Kasir Kios. Silakan gunakan Web Backoffice (bakul-backend-web).',
+        );
+      }
+
+      _authToken = session.token;
+      _currentUser = session.user;
+      _loggedInAt = DateTime.now();
+      _sessionExpired = false;
+      _connectionStatus = ConnectionStatus.online;
+      _currentPage = AppPage.pos;
+      _activeKios = null;
+      _needsKiosSelection = true;
+      resetCurrentCart(silent: true);
+
+      await storage.saveSession(
+        token: session.token,
+        expiresAt: session.expiresAt,
+        user: session.user,
+      );
+
+      syncEngine.updateContext(
+        isAuthenticated: true,
+        activeKiosId: null,
+        knownMethods: _paymentMethods,
+      );
+
+      // Fetch initial master data (kios, payment methods, customers) so KiosPickerModal has real kios list!
+      if (!repository.isDemoMode) {
+        await syncEngine.refreshMasterData(silent: true);
+      }
+
+      notifyListeners();
+      return const LoginAttemptResult(success: true);
+    } on ApiException catch (e) {
+      if (e.isNetworkError) {
+        _connectionStatus = ConnectionStatus.offline;
+        notifyListeners();
+      }
+      return LoginAttemptResult(
+        success: false,
+        errorMessage: e.detailedMessage,
+      );
+    }
   }
 
-  String? changePassword({
+  Future<String?> changePasswordAsync({
     required String oldPassword,
     required String newPassword,
     required String confirmPassword,
-  }) {
-    final user = _currentUser;
-    if (user == null) return 'Sesi tidak ditemukan.';
-    if (oldPassword.trim() != user.password) {
-      return 'Password lama tidak sesuai.';
-    }
-    if (newPassword.trim().length < 3) {
-      return 'Password baru minimal 3 karakter.';
+  }) async {
+    if (_currentUser == null) return 'Sesi tidak ditemukan.';
+    if (oldPassword.trim().isEmpty || newPassword.trim().isEmpty) {
+      return 'Password lama dan password baru wajib diisi.';
     }
     if (newPassword.trim() != confirmPassword.trim()) {
       return 'Konfirmasi password baru tidak cocok.';
     }
-    final updated = user.copyWith(password: newPassword.trim());
-    _currentUser = updated;
-    final idx = _users.indexWhere((u) => u.id == user.id);
-    if (idx != -1) {
-      _users[idx] = updated;
+    try {
+      await repository.changePassword(
+        oldPassword: oldPassword.trim(),
+        newPassword: newPassword.trim(),
+        confirmPassword: confirmPassword.trim(),
+      );
+      showToast('Password berhasil diperbarui');
+      return null;
+    } on ApiException catch (e) {
+      return e.detailedMessage;
     }
-    notifyListeners();
-    showToast('Password berhasil diperbarui (simulasi UI)');
-    return null;
   }
 
-  void logout({bool showNotice = true}) {
+  Future<void> logout({bool showNotice = true}) async {
+    if (_authToken != null || repository.isDemoMode) {
+      try {
+        await repository.logout();
+      } catch (_) {
+        // Ignore network errors on logout; always clear local session
+      }
+    }
+    repository.setAuthToken(null);
+    await storage.clearSession();
+    syncEngine.updateContext(isAuthenticated: false, activeKiosId: null);
+
+    _authToken = null;
     _currentUser = null;
     _loggedInAt = null;
     _activeKios = null;
     _needsKiosSelection = false;
     _sessionExpired = false;
     _currentPage = AppPage.pos;
+    _remoteDailyReport = null;
+    _remoteDailyReportKey = null;
     resetCurrentCart(silent: true);
     notifyListeners();
     if (showNotice) {
@@ -289,32 +772,75 @@ class PosController extends ChangeNotifier {
     }
   }
 
-  // Kios selection
-  void selectKios(KiosLocation kios) {
+  // ==================== KIOS SELECTION ====================
+
+  Future<void> selectKios(KiosLocation kios) async {
     final changed = _activeKios?.id != kios.id;
     _activeKios = kios;
     _needsKiosSelection = false;
+    await storage.saveActiveKios(kios);
+
     if (changed) {
-      _products = productsForKios(kios.id);
       _activeCategory = 'all';
       _searchQuery = '';
       _selectedProductIndex = 0;
       resetCurrentCart(silent: true);
+
+      if (repository.isDemoMode) {
+        _products = syncEngine.applyPendingStockDeductions(
+          productsForKios(kios.id),
+          kios.id,
+        );
+      } else {
+        // Hydrate immediately from local cache for this kios (instant offline support)
+        final cached = await storage.loadProductsForKios(kios.id);
+        if (cached.isNotEmpty) {
+          _products = syncEngine.applyPendingStockDeductions(cached, kios.id);
+        }
+      }
     }
+
+    syncEngine.updateContext(
+      isAuthenticated: isAuthenticated,
+      activeKiosId: kios.id,
+      knownMethods: _paymentMethods,
+    );
     notifyListeners();
     showToast('Kios aktif: ${kios.name} (${kios.code})');
+
+    if (!repository.isDemoMode) {
+      // Refresh products & master data for selected kios asynchronously
+      unawaited(syncEngine.refreshMasterData(silent: true));
+      unawaited(refreshSalesHistory());
+    }
   }
 
-  // Connection & UI State Simulators (no real network)
+  // ==================== CONNECTION STATUS HELPERS ====================
+
   void simulateRefresh({String? label}) {
+    if (!repository.isDemoMode) {
+      unawaited(
+        Future.wait([
+          syncPendingQueueNow(showFeedback: false),
+          refreshMasterDataNow(successLabel: label),
+        ]),
+      );
+      return;
+    }
+
     _syncTimer?.cancel();
     _isSyncing = true;
     _connectionStatus = ConnectionStatus.loading;
     notifyListeners();
-    _syncTimer = Timer(const Duration(milliseconds: 550), () {
+    _syncTimer = Timer(const Duration(milliseconds: 350), () {
+      if (_disposed) return;
       _isSyncing = false;
       _connectionStatus = ConnectionStatus.online;
+      if (repository is MockPosRepository) {
+        (repository as MockPosRepository).simulateOffline = false;
+      }
       notifyListeners();
+      unawaited(syncEngine.flushQueue());
       if (label != null) {
         showToast(label);
       }
@@ -325,8 +851,15 @@ class PosController extends ChangeNotifier {
     _syncTimer?.cancel();
     _isSyncing = status == ConnectionStatus.loading;
     _connectionStatus = status;
+    if (repository is MockPosRepository) {
+      (repository as MockPosRepository).simulateOffline =
+          status == ConnectionStatus.offline;
+    }
     if (status == ConnectionStatus.sessionExpired) {
       _sessionExpired = true;
+    } else if (status == ConnectionStatus.online && isAuthenticated) {
+      // Automatically flush queued offline transactions when connectivity returns!
+      unawaited(syncEngine.flushQueue());
     }
     notifyListeners();
   }
@@ -342,17 +875,17 @@ class PosController extends ChangeNotifier {
   void resolveSessionExpiredToLogin() {
     _sessionExpired = false;
     _connectionStatus = ConnectionStatus.online;
-    logout(showNotice: false);
+    unawaited(logout(showNotice: false));
   }
 
-  // Navigation (6 pages: Kasir, Produk, Stok Kios, Permintaan Gudang, Stok Gudang, Laporan)
+  // ==================== NAVIGATION & TOTALS ====================
+
   void setPage(AppPage page) {
     if (_currentPage == page) return;
     _currentPage = page;
     notifyListeners();
   }
 
-  // Totals (API v1 supports Discount only; Tax & Service kept 0)
   CartTotals computeTotalsFor({
     DiscountState? discountOverride,
     DiscountState? taxOverride,
@@ -419,54 +952,108 @@ class PosController extends ChangeNotifier {
     return null;
   }
 
-  // Customer Management (in-memory UI)
+  // ==================== CUSTOMERS ====================
+
   void selectCustomer(Customer? customer) {
     _selectedCustomer = customer;
     notifyListeners();
   }
 
-  Customer saveCustomer({
+  /// Creates or updates customer: hits API when online, or queues locally when offline!
+  Future<Customer> saveCustomerAsync({
     String? editId,
     required String name,
     String phone = '',
     String address = '',
     String note = '',
     bool selectAfterSave = true,
-  }) {
+  }) async {
     final cleanName = name.trim();
+    final cleanPhone = phone.trim();
+    final cleanAddress = address.trim();
+
     if (editId != null && editId.isNotEmpty) {
-      final idx = _customers.indexWhere((c) => c.id == editId);
-      if (idx != -1) {
-        final updated = _customers[idx].copyWith(
+      Customer? result;
+      try {
+        result = await repository.updateCustomer(
+          id: editId,
           name: cleanName,
-          phone: phone.trim(),
-          address: address.trim(),
+          phone: cleanPhone,
+          address: cleanAddress,
+        );
+      } on ApiException catch (e) {
+        if (!e.isRetryable) {
+          showToast(e.detailedMessage, isError: true);
+          rethrow;
+        }
+        // Fallback local update when offline
+        result = Customer(
+          id: editId,
+          name: cleanName,
+          phone: cleanPhone,
+          address: cleanAddress,
           note: note.trim(),
         );
-        _customers[idx] = updated;
-        if (_selectedCustomer?.id == editId || selectAfterSave) {
-          _selectedCustomer = updated;
-        }
-        notifyListeners();
-        showToast('Data pelanggan "$cleanName" diperbarui');
-        return updated;
       }
+
+      final idx = _customers.indexWhere((c) => c.id == editId);
+      if (idx != -1) {
+        _customers[idx] = result;
+      }
+      if (_selectedCustomer?.id == editId || selectAfterSave) {
+        _selectedCustomer = result;
+      }
+      unawaited(storage.saveCustomers(_customers));
+      notifyListeners();
+      showToast('Data pelanggan "$cleanName" diperbarui');
+      return result;
     }
 
-    final created = Customer(
-      id: 'cust-${DateTime.now().millisecondsSinceEpoch}',
-      name: cleanName,
-      phone: phone.trim(),
-      address: address.trim(),
-      note: note.trim(),
-    );
-    _customers.insert(0, created);
-    if (selectAfterSave) {
-      _selectedCustomer = created;
+    // Creating a new customer
+    try {
+      final created = await repository.createCustomer(
+        name: cleanName,
+        phone: cleanPhone,
+        address: cleanAddress,
+      );
+      _customers.insert(0, created);
+      if (selectAfterSave) _selectedCustomer = created;
+      unawaited(storage.saveCustomers(_customers));
+      notifyListeners();
+      showToast('Pelanggan "$cleanName" ditambahkan');
+      return created;
+    } on ApiException catch (e) {
+      if (!e.isRetryable) {
+        showToast(e.detailedMessage, isError: true);
+        rethrow;
+      }
+      // Offline mode: create local pending customer and enqueue for sync!
+      final localId = 'local-cust-${DateTime.now().millisecondsSinceEpoch}';
+      final localCust = Customer(
+        id: localId,
+        name: cleanName,
+        phone: cleanPhone,
+        address: cleanAddress,
+        note: note.trim(),
+        isPendingSync: true,
+      );
+      _customers.insert(0, localCust);
+      if (selectAfterSave) _selectedCustomer = localCust;
+      unawaited(storage.saveCustomers(_customers));
+      await syncEngine.enqueueOfflineCustomer(
+        PendingCustomerMutation(
+          localId: localId,
+          name: cleanName,
+          phone: cleanPhone,
+          address: cleanAddress,
+          createdAt: DateTime.now(),
+        ),
+      );
+      _connectionStatus = ConnectionStatus.offline;
+      notifyListeners();
+      showToast('Pelanggan "$cleanName" disimpan lokal (menunggu internet)');
+      return localCust;
     }
-    notifyListeners();
-    showToast('Pelanggan "$cleanName" ditambahkan');
-    return created;
   }
 
   void setTransactionNote(String note) {
@@ -488,7 +1075,8 @@ class PosController extends ChangeNotifier {
     showToast('Metode bayar: ${opt.name}');
   }
 
-  // Customizable keyboard shortcuts
+  // ==================== SHORTCUTS ====================
+
   ShortcutCombo shortcutFor(PosShortcutAction action) =>
       _shortcuts[action] ?? _defaultShortcuts[action]!;
 
@@ -537,7 +1125,8 @@ class PosController extends ChangeNotifier {
     showToast('Semua pintasan keyboard dikembalikan ke default');
   }
 
-  // Catalog keyboard selection
+  // ==================== CATALOG & CART SELECTION ====================
+
   Product? get selectedCatalogProduct {
     final list = filteredProducts;
     if (list.isEmpty) return null;
@@ -568,7 +1157,6 @@ class PosController extends ChangeNotifier {
     }
   }
 
-  // Cart keyboard selection
   CartItem? get selectedCartItem {
     if (_cart.isEmpty) return null;
     if (_selectedCartProductId != null) {
@@ -612,7 +1200,6 @@ class PosController extends ChangeNotifier {
     removeCartItem(item.productId);
   }
 
-  // Catalog filters
   void setCategory(String categoryId) {
     if (_activeCategory == categoryId) return;
     _activeCategory = categoryId;
@@ -647,7 +1234,6 @@ class PosController extends ChangeNotifier {
     notifyListeners();
   }
 
-  // Discount only (API v1)
   void removeDiscount() {
     _discount = const DiscountState();
     notifyListeners();
@@ -678,7 +1264,8 @@ class PosController extends ChangeNotifier {
     notifyListeners();
   }
 
-  // Cart actions
+  // ==================== CART ACTIONS ====================
+
   void addProductToCart(
     Product product, {
     double qty = 1,
@@ -702,6 +1289,7 @@ class PosController extends ChangeNotifier {
         price: product.price,
         qty: nextQty,
         subtotal: nextSubtotal,
+        weightUnitFactor: product.weightUnitFactor,
       );
     } else {
       _cart.add(
@@ -715,6 +1303,7 @@ class PosController extends ChangeNotifier {
           price: product.price,
           qty: product.isWeighted ? double.parse(qty.toStringAsFixed(4)) : qty,
           subtotal: addedSubtotal,
+          weightUnitFactor: product.weightUnitFactor,
         ),
       );
     }
@@ -814,7 +1403,8 @@ class PosController extends ChangeNotifier {
     }
   }
 
-  // Barcode Parsing (Standard EAN/UPC/SKU + Digital Scale 20/21/22)
+  // ==================== BARCODE SCANNING ====================
+
   BarcodeMatchResult? parseAndFindBarcode(String rawCode) {
     final clean = rawCode.trim();
     if (clean.isEmpty) return null;
@@ -880,6 +1470,60 @@ class PosController extends ChangeNotifier {
       return true;
     }
 
+    // If online in API mode, asynchronously check server fallback GET /barang/barcode/{code}
+    if (!repository.isDemoMode &&
+        _activeKios != null &&
+        _connectionStatus != ConnectionStatus.offline) {
+      unawaited(
+        _lookupBarcodeFromServer(
+          code,
+          kiosId: _activeKios!.id,
+          onUnknownBarcodeRegister: onUnknownBarcodeRegister,
+        ),
+      );
+      return false;
+    }
+
+    _notifyUnknownBarcode(code, onUnknownBarcodeRegister);
+    return false;
+  }
+
+  Future<void> _lookupBarcodeFromServer(
+    String code, {
+    required String kiosId,
+    void Function(String unknownCode)? onUnknownBarcodeRegister,
+  }) async {
+    try {
+      final found = await repository.fetchProductByBarcode(
+        code,
+        kiosId: kiosId,
+      );
+      if (_disposed) return;
+      if (found != null) {
+        final idx = _products.indexWhere((p) => p.id == found.id);
+        if (idx == -1) {
+          _products.insert(0, found);
+        } else {
+          _products[idx] = found;
+        }
+        unawaited(storage.saveProductsForKios(kiosId, _products));
+        addProductToCart(found, fromScan: true);
+        return;
+      }
+    } on ApiException catch (e) {
+      if (e.isRetryable) {
+        _connectionStatus = ConnectionStatus.offline;
+      }
+    }
+    if (!_disposed) {
+      _notifyUnknownBarcode(code, onUnknownBarcodeRegister);
+    }
+  }
+
+  void _notifyUnknownBarcode(
+    String code,
+    void Function(String unknownCode)? onUnknownBarcodeRegister,
+  ) {
     _triggerScannerFlash(ScannerFlashState.error);
     notifyListeners();
     final allowRegister = isAdmin && onUnknownBarcodeRegister != null;
@@ -892,23 +1536,18 @@ class PosController extends ChangeNotifier {
       actionLabel: allowRegister ? 'Daftarkan Produk' : null,
       onAction: allowRegister ? () => onUnknownBarcodeRegister(code) : null,
     );
-    return false;
   }
 
-  // Checkout (in-memory UI prototype)
+  // ==================== ASYNC OFFLINE-FIRST CHECKOUT ====================
+
+  /// Saves every sale immediately to the local durable queue (works 100% offline!),
+  /// updates local stock optimistically, clears the cart, and triggers background API sync.
   TransactionRecord? completeSale({
     required PaymentMethodOption method,
     required int paidAmount,
     String transferReference = '',
   }) {
     if (_cart.isEmpty) return null;
-    if (_connectionStatus == ConnectionStatus.offline) {
-      showToast(
-        'Sedang offline — aktifkan koneksi terlebih dahulu untuk menyelesaikan transaksi',
-        isError: true,
-      );
-      return null;
-    }
 
     final t = totals;
     final isCash = method.isCash;
@@ -919,10 +1558,28 @@ class PosController extends ChangeNotifier {
       return null;
     }
 
-    final kios = _activeKios ?? _kiosList.first;
+    final kios = _activeKios ??
+        (_kiosList.isNotEmpty
+            ? _kiosList.first
+            : const KiosLocation(
+                id: '1',
+                code: 'KIOS-01',
+                name: 'Kios Aktif',
+                address: '-',
+                phone: '-',
+              ));
+    final now = DateTime.now();
+    final localId =
+        'OFF-${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}-${now.millisecondsSinceEpoch % 100000}-${_localOffSeq++}';
+    final provisionalCode = repository.isDemoMode
+        ? currentOrderCode
+        : 'OFF-${(_localOffSeq - 1).toString().padLeft(4, '0')}';
+
     final trx = TransactionRecord(
-      id: currentOrderCode,
-      timestamp: DateTime.now(),
+      id: provisionalCode,
+      localId: localId,
+      syncStatus: TransactionSyncStatus.pending,
+      timestamp: now,
       kiosId: kios.id,
       kiosName: kios.name,
       cashierId: cashierId,
@@ -943,10 +1600,11 @@ class PosController extends ChangeNotifier {
       reference: !isCash ? transferReference.trim() : '',
     );
 
-    _transactions.insert(0, trx);
-    _trxCounter += 1;
+    if (repository.isDemoMode) {
+      _trxCounter += 1;
+    }
 
-    // Update visible in-memory stock after sale
+    // Optimistically update local cached stock so cashier sees real remaining stock offline
     for (final sold in trx.items) {
       final pIdx = _products.indexWhere((p) => p.id == sold.productId);
       if (pIdx != -1) {
@@ -959,7 +1617,7 @@ class PosController extends ChangeNotifier {
         _stockLogs.insert(
           0,
           StockMutationLog(
-            id: 'LOG-${DateTime.now().millisecondsSinceEpoch}-${sold.productId}',
+            id: 'LOG-${now.millisecondsSinceEpoch}-${sold.productId}',
             timestamp: trx.timestamp,
             productId: prod.id,
             productName: prod.name,
@@ -975,17 +1633,160 @@ class PosController extends ChangeNotifier {
     }
 
     resetCurrentCart(silent: true);
+
+    // Enqueue to durable local queue & trigger asynchronous background upload!
+    unawaited(
+      syncEngine.enqueueTransaction(
+        trx,
+        triggerImmediateFlush: _connectionStatus != ConnectionStatus.offline,
+      ),
+    );
+
+    if (_connectionStatus == ConnectionStatus.offline) {
+      showToast(
+        'Transaksi ${trx.id} disimpan lokal — akan dikirim otomatis saat internet aktif',
+      );
+    }
+
     return trx;
   }
 
-  // Hold & Resume orders (in-memory, scoped per kios)
+  // ==================== HISTORY & DAILY REPORT (API + LOCAL FALLBACK) ====================
+
+  Future<void> refreshSalesHistory({
+    DateTime? date,
+    String? query,
+  }) async {
+    if (!isAuthenticated || repository.isDemoMode) return;
+    try {
+      String? dateStr;
+      if (date != null) {
+        dateStr = _formatIsoDate(date);
+      }
+      final remote = await repository.fetchSalesHistory(
+        dari: dateStr,
+        sampai: dateStr,
+        query: query,
+        perPage: 100,
+        knownMethods: _paymentMethods,
+      );
+      if (_disposed) return;
+
+      // Preserve detailed items we already have cached locally for the same serverId
+      final existingByServerId = <int, TransactionRecord>{};
+      for (final t in _syncedTransactions) {
+        if (t.serverId != null && t.items.isNotEmpty) {
+          existingByServerId[t.serverId!] = t;
+        }
+      }
+
+      final merged = remote.map((r) {
+        if (r.serverId != null && r.items.isEmpty) {
+          final cached = existingByServerId[r.serverId!];
+          if (cached != null) return cached;
+        }
+        return r;
+      }).toList();
+
+      if (date == null && (query == null || query.trim().isEmpty)) {
+        _syncedTransactions = merged;
+        unawaited(storage.saveCachedTransactions(_syncedTransactions));
+      } else {
+        // Merge filtered results into cache without erasing other dates
+        for (final r in merged) {
+          final idx = _syncedTransactions.indexWhere(
+            (t) =>
+                (r.serverId != null && t.serverId == r.serverId) ||
+                t.id == r.id,
+          );
+          if (idx == -1) {
+            _syncedTransactions.add(r);
+          } else if (r.items.isNotEmpty) {
+            _syncedTransactions[idx] = r;
+          }
+        }
+        _syncedTransactions.sort((a, b) => b.timestamp.compareTo(a.timestamp));
+      }
+
+      _connectionStatus = ConnectionStatus.online;
+      notifyListeners();
+    } on ApiException catch (e) {
+      if (e.isRetryable && !_disposed) {
+        _connectionStatus = ConnectionStatus.offline;
+        notifyListeners();
+      }
+    }
+  }
+
+  /// Loads full receipt detail (`GET /penjualan/{id}`) when opening a server transaction
+  /// whose list entry omitted `detail` & `pembayaran`.
+  Future<TransactionRecord> loadTransactionDetail(TransactionRecord trx) async {
+    if (trx.items.isNotEmpty || trx.serverId == null || repository.isDemoMode) {
+      return trx;
+    }
+    try {
+      final detailed = await repository.fetchSaleDetail(
+        trx.serverId!,
+        knownMethods: _paymentMethods,
+      );
+      if (!_disposed) {
+        final idx = _syncedTransactions.indexWhere(
+          (t) => t.serverId == detailed.serverId,
+        );
+        if (idx != -1) {
+          _syncedTransactions[idx] = detailed;
+          unawaited(storage.saveCachedTransactions(_syncedTransactions));
+          notifyListeners();
+        }
+      }
+      return detailed;
+    } on ApiException {
+      return trx;
+    }
+  }
+
+  Future<LaporanKasirHarianDto?> loadDailyReport({
+    required DateTime date,
+    String? cashierId,
+  }) async {
+    if (!isAuthenticated || repository.isDemoMode) return null;
+    final dateStr = _formatIsoDate(date);
+    final intUser =
+        (cashierId != null && cashierId != 'all') ? int.tryParse(cashierId) : null;
+    final key = '$dateStr|${intUser ?? 'all'}';
+    try {
+      final report = await repository.fetchDailyReport(
+        tanggal: dateStr,
+        idUser: intUser,
+      );
+      if (_disposed) return report;
+      _remoteDailyReport = report;
+      _remoteDailyReportKey = key;
+      _connectionStatus = ConnectionStatus.online;
+      notifyListeners();
+      return report;
+    } on ApiException catch (e) {
+      if (e.isRetryable && !_disposed) {
+        _connectionStatus = ConnectionStatus.offline;
+        notifyListeners();
+      }
+      return _remoteDailyReportKey == key ? _remoteDailyReport : null;
+    }
+  }
+
+  String _formatIsoDate(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  // ==================== HOLD & RESUME ORDERS (LOCAL PERSISTED) ====================
+
   void holdCurrentOrder() {
     if (_cart.isEmpty) {
       showToast('Keranjang masih kosong, tidak ada pesanan untuk ditahan');
       return;
     }
 
-    final kiosId = _activeKios?.id ?? _kiosList.first.id;
+    final kiosId = _activeKios?.id ??
+        (_kiosList.isNotEmpty ? _kiosList.first.id : 'kios-1');
     final draft = HeldOrder(
       id: 'HOLD-${DateTime.now().millisecondsSinceEpoch}',
       savedAt: DateTime.now(),
@@ -999,6 +1800,7 @@ class PosController extends ChangeNotifier {
     );
 
     _heldOrders.insert(0, draft);
+    unawaited(storage.saveHeldOrders(_heldOrders));
     resetCurrentCart(silent: true);
     showToast('Pesanan ${draft.customerName} disimpan ke Draft');
   }
@@ -1007,6 +1809,7 @@ class PosController extends ChangeNotifier {
     final idx = _heldOrders.indexWhere((d) => d.id == draftId);
     if (idx == -1) return;
     final draft = _heldOrders.removeAt(idx);
+    unawaited(storage.saveHeldOrders(_heldOrders));
 
     _cart
       ..clear()
@@ -1027,11 +1830,13 @@ class PosController extends ChangeNotifier {
 
   void deleteHeldOrder(String draftId) {
     _heldOrders.removeWhere((d) => d.id == draftId);
+    unawaited(storage.saveHeldOrders(_heldOrders));
     notifyListeners();
   }
 
-  // Admin-only Add / Edit / Toggle / Delete product (in-memory)
-  void saveProduct({
+  // ==================== ADMIN PRODUCT MANAGEMENT ====================
+
+  Future<bool> saveProductAsync({
     String? editId,
     required String name,
     required String category,
@@ -1041,54 +1846,73 @@ class PosController extends ChangeNotifier {
     String barcode = '',
     String sku = '',
     String image = '',
-  }) {
+  }) async {
     if (!isAdmin) {
-      showToast('Hanya role Admin yang dapat mengelola master produk', isError: true);
-      return;
+      showToast('Hanya role Admin yang dapat mengelola master produk',
+          isError: true);
+      return false;
     }
     final cleanUnit = saleType == SaleType.weight
         ? 'kg'
         : (unit.trim().isEmpty ? 'pcs' : unit.trim());
+    final isLocalFile =
+        image.trim().isNotEmpty && !image.trim().toLowerCase().startsWith('http');
 
     if (editId != null && editId.isNotEmpty) {
       final idx = _products.indexWhere((p) => p.id == editId);
-      if (idx != -1) {
-        final existing = _products[idx];
-        final updated = existing.copyWith(
-          barcode: barcode.trim().isEmpty ? existing.barcode : barcode.trim(),
-          sku: sku.trim().isEmpty ? existing.sku : sku.trim(),
-          name: name.trim(),
-          category: category,
-          saleType: saleType,
-          unit: cleanUnit,
-          price: price,
-          image: image.trim(),
-        );
-        _products[idx] = updated;
+      if (idx == -1) return false;
+      final existing = _products[idx];
+      final draft = existing.copyWith(
+        barcode: barcode.trim().isEmpty ? existing.barcode : barcode.trim(),
+        sku: sku.trim().isEmpty ? existing.sku : sku.trim(),
+        name: name.trim(),
+        category: category,
+        saleType: saleType,
+        unit: cleanUnit,
+        price: price,
+        image: image.trim(),
+      );
 
-        final cartIdx = _cart.indexWhere((c) => c.productId == updated.id);
-        if (cartIdx != -1) {
-          final ci = _cart[cartIdx];
-          _cart[cartIdx] = ci.copyWith(
-            name: updated.name,
-            category: updated.category,
-            image: updated.image,
-            saleType: updated.saleType,
-            unit: updated.unit,
-            price: updated.price,
-            subtotal: (ci.qty * updated.price).round(),
+      Product updated = draft;
+      if (!repository.isDemoMode) {
+        try {
+          updated = await repository.updateProduct(
+            draft,
+            localImagePath: isLocalFile ? image.trim() : null,
           );
+        } on ApiException catch (e) {
+          showToast(e.detailedMessage, isError: true);
+          return false;
         }
+      }
+
+      _products[idx] = updated;
+      if (_activeKios != null) {
+        unawaited(storage.saveProductsForKios(_activeKios!.id, _products));
+      }
+
+      final cartIdx = _cart.indexWhere((c) => c.productId == updated.id);
+      if (cartIdx != -1) {
+        final ci = _cart[cartIdx];
+        _cart[cartIdx] = ci.copyWith(
+          name: updated.name,
+          category: updated.category,
+          image: updated.image,
+          saleType: updated.saleType,
+          unit: updated.unit,
+          price: updated.price,
+          subtotal: (ci.qty * updated.price).round(),
+        );
       }
       notifyListeners();
       showToast('Produk "$name" berhasil diperbarui');
-      return;
+      return true;
     }
 
     final nextNum = _products.length + 1;
     final padded3 = nextNum.toString().padLeft(3, '0');
     final padded5 = nextNum.toString().padLeft(5, '0');
-    final newProduct = Product(
+    final draft = Product(
       id: 'p-custom-${DateTime.now().millisecondsSinceEpoch}',
       sku: sku.trim().isEmpty ? 'BRG-$padded3' : sku.trim(),
       barcode: barcode.trim().isEmpty ? '8991001$padded5' : barcode.trim(),
@@ -1099,20 +1923,55 @@ class PosController extends ChangeNotifier {
       unit: cleanUnit,
       price: price,
       image: image.trim(),
+      satuanBesar: saleType == SaleType.weight ? 'kg' : 'dus',
+      satuanKecil: saleType == SaleType.weight ? 'gram' : cleanUnit,
+      jumlahPerSatuanBesar: saleType == SaleType.weight ? 1000 : 1,
+      weightUnitFactor: saleType == SaleType.weight ? 1000 : 1,
     );
 
-    _products.insert(0, newProduct);
+    Product created = draft;
+    if (!repository.isDemoMode) {
+      try {
+        created = await repository.createProduct(
+          draft,
+          localImagePath: isLocalFile ? image.trim() : null,
+        );
+      } on ApiException catch (e) {
+        showToast(e.detailedMessage, isError: true);
+        return false;
+      }
+    }
+
+    _products.insert(0, created);
+    if (_activeKios != null) {
+      unawaited(storage.saveProductsForKios(_activeKios!.id, _products));
+    }
     notifyListeners();
     showToast('Produk "$name" berhasil ditambahkan');
+    return true;
   }
 
-  void toggleProductActive(String productId) {
+  Future<void> toggleProductActive(String productId) async {
     if (!isAdmin) return;
     final idx = _products.indexWhere((p) => p.id == productId);
     if (idx == -1) return;
     final p = _products[idx];
     final nextActive = !p.isActive;
-    _products[idx] = p.copyWith(isActive: nextActive);
+    final updated = p.copyWith(isActive: nextActive);
+
+    if (!repository.isDemoMode) {
+      try {
+        await repository.updateProduct(updated);
+      } on ApiException catch (e) {
+        showToast(e.detailedMessage, isError: true);
+        return;
+      }
+    }
+
+    _products[idx] = updated;
+    if (_activeKios != null) {
+      unawaited(storage.saveProductsForKios(_activeKios!.id, _products));
+    }
     notifyListeners();
     showToast(
       nextActive
@@ -1121,17 +1980,37 @@ class PosController extends ChangeNotifier {
     );
   }
 
-  void deleteProduct(String productId) {
+  Future<void> deleteProduct(String productId) async {
     if (!isAdmin) return;
     final idx = _products.indexWhere((p) => p.id == productId);
     if (idx == -1) return;
-    final removed = _products.removeAt(idx);
+    final target = _products[idx];
+
+    if (!repository.isDemoMode) {
+      try {
+        await repository.deleteProduct(productId);
+      } on ApiException catch (e) {
+        showToast(
+          e.isConflict
+              ? '${e.detailedMessage} Gunakan status Nonaktif sebagai alternatif.'
+              : e.detailedMessage,
+          isError: true,
+        );
+        return;
+      }
+    }
+
+    _products.removeAt(idx);
     _cart.removeWhere((c) => c.productId == productId);
+    if (_activeKios != null) {
+      unawaited(storage.saveProductsForKios(_activeKios!.id, _products));
+    }
     notifyListeners();
-    showToast('Produk "${removed.name}" dihapus dari master produk');
+    showToast('Produk "${target.name}" dihapus dari master produk');
   }
 
-  // Admin-only Kios Stock Adjustment (in-memory)
+  // ==================== LOCAL / DEMO STOCK & WAREHOUSE HELPERS ====================
+
   void adjustStock({
     required String productId,
     required StockMutationType type,
@@ -1183,7 +2062,9 @@ class PosController extends ChangeNotifier {
         type: type,
         delta: delta,
         afterStock: nextStock,
-        note: note.trim().isEmpty ? '${type.label} oleh $cashierName' : note.trim(),
+        note: note.trim().isEmpty
+            ? '${type.label} oleh $cashierName'
+            : note.trim(),
       ),
     );
     notifyListeners();
@@ -1199,7 +2080,6 @@ class PosController extends ChangeNotifier {
     showToast('Riwayat mutasi stok dibersihkan');
   }
 
-  // Warehouse Request & Warehouse Stock Actions (in-memory; Kasir & Admin can request)
   void createWarehouseRequest({
     required List<WarehouseRequestItem> items,
     required RequestPriority priority,
@@ -1305,7 +2185,8 @@ class PosController extends ChangeNotifier {
     );
   }
 
-  // Toast notifications
+  // ==================== TOASTS & FEEDBACK ====================
+
   void showToast(
     String message, {
     bool isError = false,
@@ -1313,6 +2194,7 @@ class PosController extends ChangeNotifier {
     VoidCallback? onAction,
     Duration duration = const Duration(milliseconds: 2400),
   }) {
+    if (_disposed) return;
     final id = ++_toastSeq;
     _toasts.add(
       PosToastMessage(
@@ -1338,7 +2220,7 @@ class PosController extends ChangeNotifier {
     _toastTimers.remove(id)?.cancel();
     final before = _toasts.length;
     _toasts.removeWhere((t) => t.id == id);
-    if (_toasts.length != before) {
+    if (_toasts.length != before && !_disposed) {
       notifyListeners();
     }
   }
@@ -1347,6 +2229,7 @@ class PosController extends ChangeNotifier {
     _scannerFlash = state;
     _flashTimer?.cancel();
     _flashTimer = Timer(const Duration(milliseconds: 550), () {
+      if (_disposed) return;
       _scannerFlash = ScannerFlashState.idle;
       notifyListeners();
     });
@@ -1356,6 +2239,7 @@ class PosController extends ChangeNotifier {
     _lastAddedProductId = productId;
     _highlightTimer?.cancel();
     _highlightTimer = Timer(const Duration(milliseconds: 550), () {
+      if (_disposed) return;
       _lastAddedProductId = null;
       notifyListeners();
     });
@@ -1363,6 +2247,8 @@ class PosController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
+    syncEngine.dispose();
     _flashTimer?.cancel();
     _highlightTimer?.cancel();
     _syncTimer?.cancel();

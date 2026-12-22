@@ -36,6 +36,7 @@ class _ProductFormModalState extends State<ProductFormModal> {
   SaleType _saleType = SaleType.unit;
   String _localFilePath = '';
   bool _pickingFile = false;
+  bool _saving = false;
 
   bool get _isEditing => widget.editProduct != null;
 
@@ -106,12 +107,14 @@ class _ProductFormModalState extends State<ProductFormModal> {
     super.dispose();
   }
 
-  void _submit() {
+  Future<void> _submit() async {
+    if (_saving) return;
     if (!_formKey.currentState!.validate()) return;
     final price = int.tryParse(_priceCtrl.text.trim()) ?? 0;
     if (price <= 0) return;
 
-    widget.controller.saveProduct(
+    setState(() => _saving = true);
+    final ok = await widget.controller.saveProductAsync(
       editId: widget.editProduct?.id,
       barcode: _barcodeCtrl.text.trim(),
       name: _nameCtrl.text.trim(),
@@ -123,7 +126,11 @@ class _ProductFormModalState extends State<ProductFormModal> {
       image: _effectiveImage,
     );
 
-    Navigator.of(context).pop();
+    if (!mounted) return;
+    setState(() => _saving = false);
+    if (ok) {
+      Navigator.of(context).pop();
+    }
   }
 
   InputDecoration _fieldDecoration({required String hint}) {
@@ -473,11 +480,13 @@ class _ProductFormModalState extends State<ProductFormModal> {
       footerActions: [
         PosGhostBtn(
           label: 'Batal',
-          onTap: () => Navigator.of(context).pop(),
+          onTap: _saving ? null : () => Navigator.of(context).pop(),
         ),
         PosPrimaryBtn(
-          label: _isEditing ? 'Simpan Perubahan' : 'Simpan Produk',
-          onTap: _submit,
+          label: _saving
+              ? 'Menyimpan...'
+              : (_isEditing ? 'Simpan Perubahan' : 'Simpan Produk'),
+          onTap: _saving ? null : _submit,
         ),
       ],
     );

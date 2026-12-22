@@ -299,6 +299,8 @@ class _PosTopBarState extends State<PosTopBar>
                   ConnectionStatusPill(
                     status: ctrl.connectionStatus,
                     compact: compact,
+                    pendingCount: ctrl.pendingTransactionCount,
+                    failedCount: ctrl.failedTransactionCount,
                     onTap: widget.onOpenConnectionStatus,
                   ),
                   const SizedBox(width: 7),

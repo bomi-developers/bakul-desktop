@@ -12,7 +12,7 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
-      await tester.pumpWidget(const SayurSegarPosApp());
+      await tester.pumpWidget(const SayurSegarPosApp(useDemoMode: true));
       await tester.pump(const Duration(milliseconds: 100));
 
       // 1. Starts on Login Screen with Connected/Disconnected pill (no Server URL config & no demo buttons)
@@ -207,7 +207,7 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
-      await tester.pumpWidget(const SayurSegarPosApp());
+      await tester.pumpWidget(const SayurSegarPosApp(useDemoMode: true));
       await tester.pump(const Duration(milliseconds: 100));
 
       // Type 'kasir' / '123' -> login + pick kios

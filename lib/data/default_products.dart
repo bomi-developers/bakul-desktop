@@ -1,6 +1,6 @@
 import '../models/pos_models.dart';
 
-const String kDefaultServerUrl = 'http://localhost:8000/api/v1';
+const String kDefaultServerUrl = 'http://localhost:8080/api/v1';
 
 const List<EmployeeUser> kDemoUsers = [
   EmployeeUser(

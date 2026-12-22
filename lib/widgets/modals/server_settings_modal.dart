@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import '../../state/pos_controller.dart';
 import '../../theme/pos_theme.dart';
@@ -18,7 +17,6 @@ class _ServerSettingsModalState extends State<ServerSettingsModal> {
   bool _testing = false;
   bool? _testSuccess;
   String? _testMessage;
-  Timer? _testTimer;
 
   @override
   void initState() {
@@ -28,7 +26,6 @@ class _ServerSettingsModalState extends State<ServerSettingsModal> {
 
   @override
   void dispose() {
-    _testTimer?.cancel();
     _urlCtrl.dispose();
     super.dispose();
   }
@@ -41,13 +38,14 @@ class _ServerSettingsModalState extends State<ServerSettingsModal> {
         uri.host.isNotEmpty;
   }
 
-  void _runSimulatedPing() {
+  Future<void> _runRealPing() async {
     final raw = _urlCtrl.text.trim();
     if (!_isValidUrl(raw)) {
       setState(() {
         _testing = false;
         _testSuccess = false;
-        _testMessage = 'Format URL tidak valid. Contoh: http://192.168.1.10:8000/api/v1';
+        _testMessage =
+            'Format URL tidak valid. Contoh: http://localhost:8080/api/v1';
       });
       return;
     }
@@ -58,22 +56,16 @@ class _ServerSettingsModalState extends State<ServerSettingsModal> {
       _testMessage = 'Menguji koneksi ke server...';
     });
 
-    _testTimer?.cancel();
-    _testTimer = Timer(const Duration(milliseconds: 500), () {
-      if (!mounted) return;
-      final isSimulatedOffline = raw.toLowerCase().contains('offline') ||
-          raw.toLowerCase().contains('error');
-      setState(() {
-        _testing = false;
-        _testSuccess = !isSimulatedOffline;
-        _testMessage = isSimulatedOffline
-            ? 'Server tidak merespons (simulasi timeout). Periksa alamat IP & port.'
-            : 'Koneksi server siap (200 OK • 18 ms • Mode UI Prototipe).';
-      });
+    final res = await widget.controller.testServerConnection(raw);
+    if (!mounted) return;
+    setState(() {
+      _testing = false;
+      _testSuccess = res.ok;
+      _testMessage = res.message;
     });
   }
 
-  void _save() {
+  Future<void> _save() async {
     final raw = _urlCtrl.text.trim();
     if (!_isValidUrl(raw)) {
       setState(() {
@@ -82,8 +74,8 @@ class _ServerSettingsModalState extends State<ServerSettingsModal> {
       });
       return;
     }
-    widget.controller.setServerUrl(raw);
-    Navigator.of(context).pop();
+    await widget.controller.setServerUrl(raw);
+    if (mounted) Navigator.of(context).pop();
   }
 
   @override
@@ -92,7 +84,7 @@ class _ServerSettingsModalState extends State<ServerSettingsModal> {
       maxWidth: 480,
       titleWidget: const PosModalTitle(
         title: 'Pengaturan Server URL',
-        subtitle: 'Atur alamat backend API v1 bakul-backend-web (tampilan UI)',
+        subtitle: 'Atur alamat backend REST API v1 bakul-backend-web',
       ),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -107,6 +99,7 @@ class _ServerSettingsModalState extends State<ServerSettingsModal> {
           ),
           const SizedBox(height: 6),
           TextField(
+            key: const ValueKey('input_server_url'),
             controller: _urlCtrl,
             onSubmitted: (_) => _save(),
             style: PosTheme.monoStyle(fontSize: 13, fontWeight: FontWeight.w600),
@@ -116,7 +109,7 @@ class _ServerSettingsModalState extends State<ServerSettingsModal> {
                 size: 18,
                 color: PosColors.textMuted,
               ),
-              hintText: 'http://localhost:8000/api/v1',
+              hintText: 'http://localhost:8080/api/v1',
               hintStyle: const TextStyle(color: PosColors.textMuted),
               filled: true,
               fillColor: PosColors.surfaceSubtle,
@@ -145,15 +138,15 @@ class _ServerSettingsModalState extends State<ServerSettingsModal> {
             runSpacing: 8,
             children: [
               PosQuickChip(
-                label: 'Localhost :8000',
+                label: 'Docker Lokal (:8080)',
                 onTap: () => setState(
-                  () => _urlCtrl.text = 'http://localhost:8000/api/v1',
+                  () => _urlCtrl.text = 'http://localhost:8080/api/v1',
                 ),
               ),
               PosQuickChip(
-                label: 'LAN Kios (192.168.1.10)',
+                label: 'LAN Kios (:8080)',
                 onTap: () => setState(
-                  () => _urlCtrl.text = 'http://192.168.1.10:8000/api/v1',
+                  () => _urlCtrl.text = 'http://192.168.1.10:8080/api/v1',
                 ),
               ),
               PosQuickChip(
@@ -229,7 +222,7 @@ class _ServerSettingsModalState extends State<ServerSettingsModal> {
         PosSecondaryBtn(
           label: _testing ? 'Menguji...' : 'Tes Koneksi',
           icon: Icons.wifi_tethering_rounded,
-          onTap: _testing ? null : _runSimulatedPing,
+          onTap: _testing ? null : _runRealPing,
         ),
         PosGhostBtn(
           label: 'Batal',

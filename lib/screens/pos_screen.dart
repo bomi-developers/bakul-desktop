@@ -35,8 +35,13 @@ import 'login_screen.dart';
 
 class PosScreen extends StatefulWidget {
   final PosController? controller;
+  final bool useDemoMode;
 
-  const PosScreen({super.key, this.controller});
+  const PosScreen({
+    super.key,
+    this.controller,
+    this.useDemoMode = false,
+  });
 
   @override
   State<PosScreen> createState() => _PosScreenState();
@@ -57,7 +62,8 @@ class _PosScreenState extends State<PosScreen> {
   void initState() {
     super.initState();
     _ownsController = widget.controller == null;
-    _controller = widget.controller ?? PosController();
+    _controller = widget.controller ??
+        (widget.useDemoMode ? PosController.demo() : PosController());
     _controller.addListener(_onControllerStateChanged);
     HardwareKeyboard.instance.addHandler(_handleGlobalKeyEvent);
     _checkModalGates();
@@ -871,7 +877,10 @@ class _PosScreenState extends State<PosScreen> {
         return RepaintBoundary(
           child: DailyReportPage(
             controller: _controller,
-            onViewReceipt: _openReceiptModal,
+            onViewReceipt: (trx) async {
+              final detailed = await _controller.loadTransactionDetail(trx);
+              if (mounted) _openReceiptModal(detailed);
+            },
           ),
         );
     }
@@ -896,8 +905,9 @@ class _PosScreenState extends State<PosScreen> {
             );
           }
 
-          final isOffline =
-              _controller.connectionStatus == ConnectionStatus.offline;
+          final isOffline = _controller.isOffline;
+          final pendingCount = _controller.pendingTransactionCount;
+          final failedCount = _controller.failedTransactionCount;
 
           return Scaffold(
             backgroundColor: PosColors.chrome,
@@ -966,37 +976,51 @@ class _PosScreenState extends State<PosScreen> {
                                       color: PosColors.primary,
                                     ),
 
-                                  // Offline Error Alert Strip
-                                  if (isOffline)
+                                  // Offline-First Queue Banner
+                                  if (isOffline || failedCount > 0)
                                     Container(
                                       padding: const EdgeInsets.symmetric(
                                         horizontal: 18,
                                         vertical: 8,
                                       ),
-                                      decoration: const BoxDecoration(
-                                        color: PosColors.dangerSoft,
+                                      decoration: BoxDecoration(
+                                        color: isOffline
+                                            ? PosColors.amberSoft
+                                            : PosColors.dangerSoft,
                                         border: Border(
                                           bottom: BorderSide(
-                                            color: PosColors.dangerBorder,
+                                            color: isOffline
+                                                ? PosColors.amberBorder
+                                                : PosColors.dangerBorder,
                                           ),
                                         ),
                                       ),
                                       child: Row(
                                         children: [
-                                          const Icon(
-                                            Icons.cloud_off_rounded,
+                                          Icon(
+                                            isOffline
+                                                ? Icons.cloud_off_rounded
+                                                : Icons.sync_problem_rounded,
                                             size: 16,
-                                            color: PosColors.danger,
+                                            color: isOffline
+                                                ? PosColors.amber
+                                                : PosColors.danger,
                                           ),
                                           const SizedBox(width: 8),
-                                          const Expanded(
+                                          Expanded(
                                             child: Text(
-                                              'Status Disconnected — koneksi ke API & jaringan terputus. Transaksi tidak dapat disimpan sampai koneksi kembali Connected.',
+                                              isOffline
+                                                  ? (pendingCount > 0
+                                                      ? 'Mode Offline — transaksi tetap diproses & disimpan lokal ($pendingCount antrean menunggu internet).'
+                                                      : 'Mode Offline — memakai cache master lokal. Transaksi baru akan disimpan lokal dan dikirim otomatis saat internet aktif.')
+                                                  : '$failedCount transaksi offline gagal disinkronkan — klik Detail Antrean untuk meninjau.',
                                               overflow: TextOverflow.ellipsis,
                                               style: TextStyle(
                                                 fontSize: 12,
                                                 fontWeight: FontWeight.w700,
-                                                color: PosColors.danger,
+                                                color: isOffline
+                                                    ? PosColors.amber
+                                                    : PosColors.danger,
                                               ),
                                             ),
                                           ),
@@ -1004,11 +1028,13 @@ class _PosScreenState extends State<PosScreen> {
                                           MouseRegion(
                                             cursor: SystemMouseCursors.click,
                                             child: GestureDetector(
-                                              onTap: () =>
-                                                  _controller.simulateRefresh(
-                                                label:
-                                                    'Koneksi ke server berhasil dipulihkan',
-                                              ),
+                                              onTap: isOffline
+                                                  ? () => _controller
+                                                      .simulateRefresh(
+                                                      label:
+                                                          'Sinkronisasi & cek koneksi selesai',
+                                                    )
+                                                  : _openConnectionStatusModal,
                                               child: Container(
                                                 padding:
                                                     const EdgeInsets.symmetric(
@@ -1016,13 +1042,17 @@ class _PosScreenState extends State<PosScreen> {
                                                   vertical: 4,
                                                 ),
                                                 decoration: BoxDecoration(
-                                                  color: PosColors.danger,
+                                                  color: isOffline
+                                                      ? PosColors.amber
+                                                      : PosColors.danger,
                                                   borderRadius:
                                                       BorderRadius.circular(7),
                                                 ),
-                                                child: const Text(
-                                                  'Hubungkan Ulang',
-                                                  style: TextStyle(
+                                                child: Text(
+                                                  isOffline
+                                                      ? 'Sinkronkan Ulang'
+                                                      : 'Detail Antrean',
+                                                  style: const TextStyle(
                                                     fontSize: 11.5,
                                                     fontWeight: FontWeight.w700,
                                                     color: Colors.white,
