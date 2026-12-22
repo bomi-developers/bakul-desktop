@@ -31,6 +31,12 @@ class _HistoryModalState extends State<HistoryModal> {
   Timer? _detailTimer;
 
   @override
+  void initState() {
+    super.initState();
+    widget.controller.refreshSalesHistory();
+  }
+
+  @override
   void dispose() {
     _detailTimer?.cancel();
     _searchCtrl.dispose();
@@ -53,23 +59,31 @@ class _HistoryModalState extends State<HistoryModal> {
         _selectedDate = picked;
         _page = 1;
       });
+      widget.controller.refreshSalesHistory(
+        date: picked,
+        query: _searchQuery,
+      );
     }
   }
 
-  void _openDetailReceipt(TransactionRecord trx) {
+  Future<void> _openDetailReceipt(TransactionRecord trx) async {
     if (_loadingDetailId != null) return;
     setState(() => _loadingDetailId = trx.id);
-    _detailTimer?.cancel();
-    // Simulate GET /penjualan/{id} detail loading briefly for realistic UI
-    _detailTimer = Timer(const Duration(milliseconds: 220), () {
-      if (!mounted) return;
-      Navigator.of(context).pop();
-      widget.onViewReceipt(trx);
-    });
+    final detailed = await widget.controller.loadTransactionDetail(trx);
+    if (!mounted) return;
+    Navigator.of(context).pop();
+    widget.onViewReceipt(detailed);
   }
 
   @override
   Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: widget.controller,
+      builder: (context, _) => _buildModal(context),
+    );
+  }
+
+  Widget _buildModal(BuildContext context) {
     final ctrl = widget.controller;
     final allTrx = ctrl.transactions;
     final now = DateTime.now();
@@ -363,6 +377,39 @@ class _HistoryModalState extends State<HistoryModal> {
                                     ),
                                   ),
                                 ),
+                                if (t.isUnsynced) ...[
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 7,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: t.syncStatus ==
+                                              TransactionSyncStatus.failed
+                                          ? PosColors.dangerSoft
+                                          : PosColors.amberSoft,
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(
+                                        color: t.syncStatus ==
+                                                TransactionSyncStatus.failed
+                                            ? PosColors.dangerBorder
+                                            : PosColors.amberBorder,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      t.syncStatus.label,
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w700,
+                                        color: t.syncStatus ==
+                                                TransactionSyncStatus.failed
+                                            ? PosColors.danger
+                                            : PosColors.amber,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ],
                             ),
                             const SizedBox(height: 3),

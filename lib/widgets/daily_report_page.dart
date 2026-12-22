@@ -25,6 +25,20 @@ class _DailyReportPageState extends State<DailyReportPage> {
   String _selectedCashierId = 'all'; // Only selectable when logged in as Admin
   String? _methodIdFilter;
 
+  @override
+  void initState() {
+    super.initState();
+    _fetchRemoteReport();
+  }
+
+  void _fetchRemoteReport() {
+    widget.controller.loadDailyReport(
+      date: _selectedDate,
+      cashierId: _selectedCashierId,
+    );
+    widget.controller.refreshSalesHistory(date: _selectedDate);
+  }
+
   bool _sameDay(DateTime a, DateTime b) =>
       a.year == b.year && a.month == b.month && a.day == b.day;
 
@@ -38,6 +52,7 @@ class _DailyReportPageState extends State<DailyReportPage> {
     );
     if (picked != null && mounted) {
       setState(() => _selectedDate = picked);
+      _fetchRemoteReport();
     }
   }
 
@@ -48,6 +63,7 @@ class _DailyReportPageState extends State<DailyReportPage> {
     final nextDay = DateTime(next.year, next.month, next.day);
     if (nextDay.isAfter(todayEnd)) return;
     setState(() => _selectedDate = next);
+    _fetchRemoteReport();
   }
 
   @override
@@ -73,16 +89,44 @@ class _DailyReportPageState extends State<DailyReportPage> {
       return true;
     }).toList();
 
-    final totalRevenue = filtered.fold<int>(0, (s, t) => s + t.total);
-    final totalDiscount = filtered.fold<int>(0, (s, t) => s + t.discountAmount);
-    final totalItemsSold = filtered.fold<int>(0, (s, t) => s + t.items.length);
-    final avgBasket =
-        filtered.isEmpty ? 0 : (totalRevenue / filtered.length).round();
+    final selectedIso =
+        '${_selectedDate.year.toString().padLeft(4, '0')}-${_selectedDate.month.toString().padLeft(2, '0')}-${_selectedDate.day.toString().padLeft(2, '0')}';
+    final remoteReport = (!ctrl.isDemoMode &&
+            ctrl.remoteDailyReport?.tanggal == selectedIso &&
+            _methodIdFilter == null)
+        ? ctrl.remoteDailyReport
+        : null;
 
-    final cashTotal = filtered
+    final pendingForDay = filtered.where((t) => t.isUnsynced).toList();
+    final pendingRev = pendingForDay.fold<int>(0, (s, t) => s + t.total);
+    final pendingDisc =
+        pendingForDay.fold<int>(0, (s, t) => s + t.discountAmount);
+    final pendingCash = pendingForDay
         .where((t) => t.isCashPayment)
         .fold<int>(0, (s, t) => s + t.total);
-    final nonCashTotal = totalRevenue - cashTotal;
+
+    final totalTxCount = remoteReport != null
+        ? remoteReport.jumlahTransaksi + pendingForDay.length
+        : filtered.length;
+    final totalRevenue = remoteReport != null
+        ? remoteReport.totalPenjualan + pendingRev
+        : filtered.fold<int>(0, (s, t) => s + t.total);
+    final totalDiscount = remoteReport != null
+        ? remoteReport.totalDiskon + pendingDisc
+        : filtered.fold<int>(0, (s, t) => s + t.discountAmount);
+    final totalItemsSold = filtered.fold<int>(0, (s, t) => s + t.items.length);
+    final avgBasket =
+        totalTxCount == 0 ? 0 : (totalRevenue / totalTxCount).round();
+
+    final cashTotal = remoteReport != null
+        ? remoteReport.perMetode
+                .where((m) => m.jenis == 'tunai')
+                .fold<int>(0, (s, m) => s + m.total) +
+            pendingCash
+        : filtered
+            .where((t) => t.isCashPayment)
+            .fold<int>(0, (s, t) => s + t.total);
+    final nonCashTotal = (totalRevenue - cashTotal).clamp(0, 999999999);
 
     // Dynamic payment breakdown across all payment methods
     final methodPalette = <Color>[
@@ -94,9 +138,20 @@ class _DailyReportPageState extends State<DailyReportPage> {
     ];
     final methodBreakdown = ctrl.paymentMethods.asMap().entries.map((entry) {
       final m = entry.value;
-      final sum = filtered
-          .where((t) => t.paymentMethodId == m.id)
-          .fold<int>(0, (s, t) => s + t.total);
+      int sum;
+      if (remoteReport != null) {
+        final remoteAmt = remoteReport.perMetode
+            .where((rm) => rm.nama.toLowerCase() == m.name.toLowerCase())
+            .fold<int>(0, (s, rm) => s + rm.total);
+        final localAmt = pendingForDay
+            .where((t) => t.paymentMethodId == m.id)
+            .fold<int>(0, (s, t) => s + t.total);
+        sum = remoteAmt + localAmt;
+      } else {
+        sum = filtered
+            .where((t) => t.paymentMethodId == m.id)
+            .fold<int>(0, (s, t) => s + t.total);
+      }
       return (
         method: m,
         amount: sum,
@@ -249,6 +304,7 @@ class _DailyReportPageState extends State<DailyReportPage> {
                               onChanged: (v) {
                                 if (v != null) {
                                   setState(() => _selectedCashierId = v);
+                                  _fetchRemoteReport();
                                 }
                               },
                             ),
@@ -313,9 +369,12 @@ class _DailyReportPageState extends State<DailyReportPage> {
               PosSecondaryBtn(
                 label: 'Refresh',
                 icon: Icons.refresh_rounded,
-                onTap: () => ctrl.simulateRefresh(
-                  label: 'Laporan kasir harian diperbarui',
-                ),
+                onTap: () {
+                  _fetchRemoteReport();
+                  ctrl.simulateRefresh(
+                    label: 'Laporan kasir harian diperbarui',
+                  );
+                },
               ),
             ],
           ),
@@ -344,8 +403,10 @@ class _DailyReportPageState extends State<DailyReportPage> {
                   iconBg: const Color(0xFFEBF0FF),
                   iconColor: const Color(0xFF1D4ED8),
                   label: 'Jumlah Transaksi',
-                  value: '${filtered.length} struk',
-                  sub: '$totalItemsSold baris item terjual',
+                  value: '$totalTxCount struk',
+                  sub: pendingForDay.isNotEmpty
+                      ? '${pendingForDay.length} menunggu sinkronisasi'
+                      : '$totalItemsSold baris item terjual',
                 ),
               ),
               const SizedBox(width: 12),

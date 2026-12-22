@@ -26,6 +26,7 @@ class _AccountModalState extends State<AccountModal> {
   final TextEditingController _confirmPassCtrl = TextEditingController();
   bool _obscureOld = true;
   bool _obscureNew = true;
+  bool _savingPassword = false;
   String? _passError;
   String? _passSuccess;
 
@@ -37,13 +38,21 @@ class _AccountModalState extends State<AccountModal> {
     super.dispose();
   }
 
-  void _submitPassword() {
-    final err = widget.controller.changePassword(
+  Future<void> _submitPassword() async {
+    if (_savingPassword) return;
+    setState(() {
+      _savingPassword = true;
+      _passError = null;
+      _passSuccess = null;
+    });
+    final err = await widget.controller.changePasswordAsync(
       oldPassword: _oldPassCtrl.text,
       newPassword: _newPassCtrl.text,
       confirmPassword: _confirmPassCtrl.text,
     );
+    if (!mounted) return;
     setState(() {
+      _savingPassword = false;
       _passError = err;
       _passSuccess = err == null ? 'Password berhasil diubah.' : null;
       if (err == null) {
@@ -295,9 +304,9 @@ class _AccountModalState extends State<AccountModal> {
             Align(
               alignment: Alignment.centerRight,
               child: PosPrimaryBtn(
-                label: 'Simpan Password Baru',
+                label: _savingPassword ? 'Menyimpan...' : 'Simpan Password Baru',
                 icon: Icons.check_rounded,
-                onTap: _submitPassword,
+                onTap: _savingPassword ? null : _submitPassword,
               ),
             ),
           ],

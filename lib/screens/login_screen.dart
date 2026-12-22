@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import '../models/pos_models.dart';
 import '../state/pos_controller.dart';
 import '../theme/pos_theme.dart';
+import '../widgets/modals/modal_shell.dart';
+import '../widgets/modals/server_settings_modal.dart';
 
 class LoginScreen extends StatefulWidget {
   final PosController controller;
@@ -41,20 +43,32 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
-  void _toggleConnectionPreview() {
-    final isOffline =
-        widget.controller.connectionStatus == ConnectionStatus.offline;
-    widget.controller.setConnectionStatus(
-      isOffline ? ConnectionStatus.online : ConnectionStatus.offline,
-    );
-    if (isOffline && _errorMsg != null && _errorMsg!.contains('koneksi')) {
-      setState(() => _errorMsg = null);
+  void _onConnectionPillTap() {
+    if (widget.controller.isDemoMode) {
+      final isOffline =
+          widget.controller.connectionStatus == ConnectionStatus.offline;
+      widget.controller.setConnectionStatus(
+        isOffline ? ConnectionStatus.online : ConnectionStatus.offline,
+      );
+      if (isOffline && _errorMsg != null && _errorMsg!.contains('koneksi')) {
+        setState(() => _errorMsg = null);
+      }
+      return;
     }
+    widget.controller.checkServerConnection();
   }
 
-  void _submitLogin() {
+  void _openServerSettings() {
+    showPosModal<void>(
+      context: context,
+      builder: (_) => ServerSettingsModal(controller: widget.controller),
+    );
+  }
+
+  Future<void> _submitLogin() async {
     if (_submitting) return;
-    if (widget.controller.connectionStatus == ConnectionStatus.offline) {
+    if (widget.controller.isDemoMode &&
+        widget.controller.connectionStatus == ConnectionStatus.offline) {
       setState(() {
         _blockedByRole = false;
         _errorMsg =
@@ -69,7 +83,7 @@ class _LoginScreenState extends State<LoginScreen> {
       _blockedByRole = false;
     });
 
-    final result = widget.controller.login(
+    final result = await widget.controller.loginAsync(
       username: _userCtrl.text,
       password: _passCtrl.text,
     );
@@ -107,15 +121,48 @@ class _LoginScreenState extends State<LoginScreen> {
                   filterQuality: FilterQuality.medium,
                 ),
                 const Spacer(),
+                if (!ctrl.isDemoMode) ...[
+                  Tooltip(
+                    message: 'Pengaturan Server API',
+                    child: MouseRegion(
+                      cursor: SystemMouseCursors.click,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: _openServerSettings,
+                        child: Container(
+                          key: const ValueKey('btn_login_server_settings'),
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            color: PosColors.surface,
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(color: PosColors.border),
+                          ),
+                          alignment: Alignment.center,
+                          child: const Icon(
+                            Icons.settings_outlined,
+                            size: 17,
+                            color: PosColors.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
                 Tooltip(
-                  message: isConnected
-                      ? 'Terhubung ke API & jaringan (klik untuk simulasi Disconnected)'
-                      : 'Tidak terhubung ke API & jaringan (klik untuk simulasi Connected)',
+                  message: ctrl.isDemoMode
+                      ? (isConnected
+                          ? 'Terhubung ke API & jaringan (klik untuk simulasi Disconnected)'
+                          : 'Tidak terhubung ke API & jaringan (klik untuk simulasi Connected)')
+                      : (isConnected
+                          ? 'Terhubung ke server API (klik untuk cek ulang koneksi)'
+                          : 'Server tidak terjangkau (klik untuk cek ulang koneksi)'),
                   child: MouseRegion(
                     cursor: SystemMouseCursors.click,
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
-                      onTap: _toggleConnectionPreview,
+                      onTap: _onConnectionPillTap,
                       child: AnimatedContainer(
                         key: const ValueKey('btn_login_connection_status'),
                         duration: const Duration(milliseconds: 160),
@@ -612,27 +659,57 @@ class _LoginScreenState extends State<LoginScreen> {
                                                       ),
                                                     ],
                                                   ),
-                                                  child: const Row(
+                                                  child: Row(
                                                     mainAxisAlignment:
                                                         MainAxisAlignment
                                                             .center,
-                                                    children: [
-                                                      Icon(
-                                                        Icons.login_rounded,
-                                                        size: 18,
-                                                        color: Colors.white,
-                                                      ),
-                                                      SizedBox(width: 8),
-                                                      Text(
-                                                        'Masuk Kasir',
-                                                        style: TextStyle(
-                                                          fontSize: 14.5,
-                                                          fontWeight:
-                                                              FontWeight.w700,
-                                                          color: Colors.white,
-                                                        ),
-                                                      ),
-                                                    ],
+                                                    children: _submitting
+                                                        ? const [
+                                                            SizedBox(
+                                                              width: 17,
+                                                              height: 17,
+                                                              child:
+                                                                  CircularProgressIndicator(
+                                                                strokeWidth:
+                                                                    2.2,
+                                                                color: Colors
+                                                                    .white,
+                                                              ),
+                                                            ),
+                                                            SizedBox(width: 10),
+                                                            Text(
+                                                              'Memverifikasi...',
+                                                              style: TextStyle(
+                                                                fontSize: 14.5,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w700,
+                                                                color: Colors
+                                                                    .white,
+                                                              ),
+                                                            ),
+                                                          ]
+                                                        : const [
+                                                            Icon(
+                                                              Icons
+                                                                  .login_rounded,
+                                                              size: 18,
+                                                              color:
+                                                                  Colors.white,
+                                                            ),
+                                                            SizedBox(width: 8),
+                                                            Text(
+                                                              'Masuk Kasir',
+                                                              style: TextStyle(
+                                                                fontSize: 14.5,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w700,
+                                                                color: Colors
+                                                                    .white,
+                                                              ),
+                                                            ),
+                                                          ],
                                                   ),
                                                 ),
                                               ),

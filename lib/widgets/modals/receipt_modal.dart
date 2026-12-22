@@ -93,6 +93,40 @@ class ReceiptModal extends StatelessWidget {
 
                   const _DashedReceiptDivider(),
 
+                  if (trx.isUnsynced) ...[
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 5,
+                      ),
+                      margin: const EdgeInsets.only(bottom: 8),
+                      decoration: BoxDecoration(
+                        color: trx.syncStatus == TransactionSyncStatus.failed
+                            ? PosColors.dangerSoft
+                            : PosColors.amberSoft,
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(
+                          color: trx.syncStatus == TransactionSyncStatus.failed
+                              ? PosColors.dangerBorder
+                              : PosColors.amberBorder,
+                        ),
+                      ),
+                      child: Text(
+                        trx.syncStatus == TransactionSyncStatus.failed
+                            ? 'Gagal Sync: ${trx.syncError ?? 'Periksa antrean offline'}'
+                            : 'Tersimpan Lokal — Menunggu Sinkronisasi Server',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: trx.syncStatus == TransactionSyncStatus.failed
+                              ? PosColors.danger
+                              : PosColors.amber,
+                        ),
+                      ),
+                    ),
+                  ],
+
                   _ReceiptRow(label: 'Invoice', value: trx.id, style: mono),
                   _ReceiptRow(
                     label: 'Tgl',

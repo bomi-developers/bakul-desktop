@@ -24,6 +24,7 @@ class _CustomerPickerModalState extends State<CustomerPickerModal> {
 
   String _query = '';
   bool _formMode = false;
+  bool _saving = false;
   Customer? _editingCustomer;
   String? _formError;
 
@@ -57,22 +58,35 @@ class _CustomerPickerModalState extends State<CustomerPickerModal> {
     });
   }
 
-  void _saveCustomer() {
+  Future<void> _saveCustomer() async {
+    if (_saving) return;
     final name = _nameCtrl.text.trim();
     if (name.isEmpty) {
       setState(() => _formError = 'Nama customer wajib diisi.');
       return;
     }
 
-    widget.controller.saveCustomer(
-      editId: _editingCustomer?.id,
-      name: name,
-      phone: _phoneCtrl.text,
-      address: _addressCtrl.text,
-      note: _noteCtrl.text,
-      selectAfterSave: true,
-    );
-    Navigator.of(context).pop();
+    setState(() {
+      _saving = true;
+      _formError = null;
+    });
+    try {
+      await widget.controller.saveCustomerAsync(
+        editId: _editingCustomer?.id,
+        name: name,
+        phone: _phoneCtrl.text,
+        address: _addressCtrl.text,
+        note: _noteCtrl.text,
+        selectAfterSave: true,
+      );
+      if (mounted) Navigator.of(context).pop();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _formError = e.toString().replaceFirst('ApiException', '').trim();
+      });
+    }
   }
 
   @override
@@ -104,13 +118,18 @@ class _CustomerPickerModalState extends State<CustomerPickerModal> {
           : _buildListBody(ctrl, filtered, selectedId),
       footerActions: _formMode
           ? [
-              PosGhostBtn(label: 'Kembali ke Daftar', onTap: _closeForm),
+              PosGhostBtn(
+                label: 'Kembali ke Daftar',
+                onTap: _saving ? null : _closeForm,
+              ),
               PosPrimaryBtn(
-                label: _editingCustomer == null
-                    ? 'Simpan & Pilih Customer'
-                    : 'Simpan Perubahan',
+                label: _saving
+                    ? 'Menyimpan...'
+                    : (_editingCustomer == null
+                        ? 'Simpan & Pilih Customer'
+                        : 'Simpan Perubahan'),
                 icon: Icons.check_rounded,
-                onTap: _saveCustomer,
+                onTap: _saving ? null : _saveCustomer,
               ),
             ]
           : [
