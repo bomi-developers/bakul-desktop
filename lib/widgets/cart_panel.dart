@@ -9,8 +9,9 @@ import 'smooth_scroll_view.dart';
 
 class CartPanel extends StatefulWidget {
   final PosController controller;
-  final FocusNode customerFocusNode;
-  final ValueChanged<ChargeTab> onOpenChargeModal;
+  final FocusNode noteFocusNode;
+  final VoidCallback onOpenCustomerPicker;
+  final VoidCallback onOpenDiscountModal;
   final ValueChanged<CartItem> onEditWeight;
   final VoidCallback onCheckout;
   final VoidCallback onClearCartRequested;
@@ -18,8 +19,9 @@ class CartPanel extends StatefulWidget {
   const CartPanel({
     super.key,
     required this.controller,
-    required this.customerFocusNode,
-    required this.onOpenChargeModal,
+    required this.noteFocusNode,
+    required this.onOpenCustomerPicker,
+    required this.onOpenDiscountModal,
     required this.onEditWeight,
     required this.onCheckout,
     required this.onClearCartRequested,
@@ -30,7 +32,7 @@ class CartPanel extends StatefulWidget {
 }
 
 class _CartPanelState extends State<CartPanel> {
-  late final TextEditingController _customerCtrl;
+  late final TextEditingController _noteCtrl;
   final SmoothDesktopScrollController _cartScrollCtrl =
       SmoothDesktopScrollController();
   String? _lastSelectedCartId;
@@ -38,7 +40,7 @@ class _CartPanelState extends State<CartPanel> {
   @override
   void initState() {
     super.initState();
-    _customerCtrl = TextEditingController(text: widget.controller.customerName);
+    _noteCtrl = TextEditingController(text: widget.controller.transactionNote);
     _lastSelectedCartId = widget.controller.selectedCartItem?.productId;
     widget.controller.addListener(_syncControllers);
   }
@@ -46,14 +48,14 @@ class _CartPanelState extends State<CartPanel> {
   @override
   void dispose() {
     widget.controller.removeListener(_syncControllers);
-    _customerCtrl.dispose();
+    _noteCtrl.dispose();
     _cartScrollCtrl.dispose();
     super.dispose();
   }
 
   void _syncControllers() {
-    if (_customerCtrl.text != widget.controller.customerName) {
-      _customerCtrl.text = widget.controller.customerName;
+    if (_noteCtrl.text != widget.controller.transactionNote) {
+      _noteCtrl.text = widget.controller.transactionNote;
     }
 
     final selId = widget.controller.selectedCartItem?.productId;
@@ -102,10 +104,9 @@ class _CartPanelState extends State<CartPanel> {
     final hasItems = items.isNotEmpty;
     final totals = ctrl.totals;
     final discount = ctrl.discount;
-    final tax = ctrl.tax;
-    final service = ctrl.service;
+    final selectedCustomer = ctrl.selectedCustomer;
 
-    String? shortChargeBadge(DiscountState s) {
+    String? shortDiscountBadge(DiscountState s) {
       if (!s.enabled || s.value <= 0) return null;
       if (s.mode == DiscountMode.pct) {
         return '${formatCleanDecimal(s.value, maxDecimals: 1)}%';
@@ -115,6 +116,8 @@ class _CartPanelState extends State<CartPanel> {
       }
       return '${s.value.round()}';
     }
+
+    final discountBadge = shortDiscountBadge(discount);
 
     return Container(
       width: 396,
@@ -150,22 +153,31 @@ class _CartPanelState extends State<CartPanel> {
                   ),
                 ),
                 const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
-                  decoration: BoxDecoration(
-                    color: PosColors.primarySoft,
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    ctrl.currentOrderCode,
-                    style: PosTheme.monoStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: PosColors.primary,
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: PosColors.primarySoft,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        ctrl.currentOrderCode,
+                        overflow: TextOverflow.ellipsis,
+                        style: PosTheme.monoStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: PosColors.primary,
+                        ),
+                      ),
                     ),
                   ),
                 ),
-                const Spacer(),
+                const SizedBox(width: 8),
                 _HeaderIconBtn(
                   icon: Icons.pause_rounded,
                   tooltip: 'Tahan pesanan ini (Draft)',
@@ -182,44 +194,163 @@ class _CartPanelState extends State<CartPanel> {
             ),
           ),
 
-          // Customer Input Bar
+          // Customer Picker Bar + Transaction Note Field
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+            padding: const EdgeInsets.fromLTRB(14, 9, 14, 9),
             decoration: const BoxDecoration(
               color: PosColors.surfaceSubtle,
               border: Border(bottom: BorderSide(color: PosColors.border)),
             ),
-            child: Row(
+            child: Column(
               children: [
-                const Icon(
-                  Icons.person_outline_rounded,
-                  size: 16,
-                  color: PosColors.textMuted,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: TextField(
-                    controller: _customerCtrl,
-                    focusNode: widget.customerFocusNode,
-                    onChanged: ctrl.setCustomerName,
-                    maxLength: 40,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      color: PosColors.text,
-                      fontWeight: FontWeight.w500,
-                    ),
-                    decoration: InputDecoration(
-                      isDense: true,
-                      counterText: '',
-                      border: InputBorder.none,
-                      contentPadding: const EdgeInsets.symmetric(vertical: 4),
-                      hintText:
-                          'Pelanggan Umum (${ctrl.shortcutLabel(PosShortcutAction.focusCustomer)}: isi nama/catatan)',
-                      hintStyle: const TextStyle(
-                        fontSize: 13,
-                        color: PosColors.textMuted,
+                // Customer Picker Trigger
+                MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: widget.onOpenCustomerPicker,
+                    child: Container(
+                      key: const ValueKey('btn_cart_customer_picker'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 7,
+                      ),
+                      decoration: BoxDecoration(
+                        color: selectedCustomer != null
+                            ? PosColors.primarySoft
+                            : PosColors.surface,
+                        borderRadius: BorderRadius.circular(9),
+                        border: Border.all(
+                          color: selectedCustomer != null
+                              ? PosColors.primaryBorder
+                              : PosColors.border,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            selectedCustomer != null
+                                ? Icons.person_rounded
+                                : Icons.person_outline_rounded,
+                            size: 16,
+                            color: selectedCustomer != null
+                                ? PosColors.primary
+                                : PosColors.textMuted,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  selectedCustomer?.name ?? 'Pelanggan Umum',
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: selectedCustomer != null
+                                        ? PosColors.primaryDark
+                                        : PosColors.text,
+                                  ),
+                                ),
+                                if (selectedCustomer != null &&
+                                    selectedCustomer.phone.isNotEmpty)
+                                  Text(
+                                    selectedCustomer.phone,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 10.5,
+                                      color: PosColors.textSecondary,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          if (selectedCustomer != null)
+                            Tooltip(
+                              message: 'Kembali ke Pelanggan Umum',
+                              child: GestureDetector(
+                                onTap: () => ctrl.selectCustomer(null),
+                                child: const Padding(
+                                  padding: EdgeInsets.all(2),
+                                  child: Icon(
+                                    Icons.close_rounded,
+                                    size: 15,
+                                    color: PosColors.primary,
+                                  ),
+                                ),
+                              ),
+                            )
+                          else
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: PosColors.surfaceSubtle,
+                                borderRadius: BorderRadius.circular(5),
+                                border: Border.all(color: PosColors.border),
+                              ),
+                              child: Text(
+                                '${ctrl.shortcutLabel(PosShortcutAction.focusCustomer)} Pilih',
+                                style: const TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  color: PosColors.textMuted,
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
+                  ),
+                ),
+                const SizedBox(height: 6),
+
+                // Compact Transaction Note Input
+                Container(
+                  height: 32,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  decoration: BoxDecoration(
+                    color: PosColors.surface,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: PosColors.border),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.sticky_note_2_outlined,
+                        size: 14,
+                        color: PosColors.textMuted,
+                      ),
+                      const SizedBox(width: 7),
+                      Expanded(
+                        child: TextField(
+                          key: const ValueKey('input_cart_note'),
+                          controller: _noteCtrl,
+                          focusNode: widget.noteFocusNode,
+                          onChanged: ctrl.setTransactionNote,
+                          maxLength: 80,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: PosColors.text,
+                            fontWeight: FontWeight.w500,
+                          ),
+                          decoration: const InputDecoration(
+                            isDense: true,
+                            counterText: '',
+                            border: InputBorder.none,
+                            contentPadding: EdgeInsets.symmetric(vertical: 6),
+                            hintText: 'Catatan transaksi (opsional)...',
+                            hintStyle: TextStyle(
+                              fontSize: 12,
+                              color: PosColors.textMuted,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
@@ -262,9 +393,9 @@ class _CartPanelState extends State<CartPanel> {
                   ),
           ),
 
-          // Cart Footer
+          // Cart Footer (Discount only — Tax & Service hidden per API v1)
           Container(
-            padding: const EdgeInsets.fromLTRB(18, 14, 18, 16),
+            padding: const EdgeInsets.fromLTRB(18, 13, 18, 16),
             decoration: const BoxDecoration(
               color: PosColors.surface,
               border: Border(top: BorderSide(color: PosColors.border)),
@@ -272,55 +403,16 @@ class _CartPanelState extends State<CartPanel> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // 3 Icon Action Buttons: Diskon | Tax | Service (opens popup)
-                Row(
-                  children: [
-                    Expanded(
-                      child: _ChargeIconButton(
-                        key: const ValueKey('btn_charge_discount'),
-                        icon: Icons.local_offer_outlined,
-                        label: 'Diskon',
-                        activeBadge: shortChargeBadge(discount),
-                        activeColor: PosColors.danger,
-                        activeBg: PosColors.dangerSoft,
-                        activeBorder: PosColors.dangerBorder,
-                        tooltip:
-                            'Atur Diskon (${ctrl.shortcutLabel(PosShortcutAction.focusDiscount)})',
-                        onTap: () => widget.onOpenChargeModal(ChargeTab.discount),
-                      ),
-                    ),
-                    const SizedBox(width: 7),
-                    Expanded(
-                      child: _ChargeIconButton(
-                        key: const ValueKey('btn_charge_tax'),
-                        icon: Icons.receipt_long_outlined,
-                        label: 'Tax',
-                        activeBadge: shortChargeBadge(tax),
-                        activeColor: const Color(0xFF1D4ED8),
-                        activeBg: const Color(0xFFEBF0FF),
-                        activeBorder: const Color(0xFFBFDBFE),
-                        tooltip: 'Atur Pajak / PPN',
-                        onTap: () => widget.onOpenChargeModal(ChargeTab.tax),
-                      ),
-                    ),
-                    const SizedBox(width: 7),
-                    Expanded(
-                      child: _ChargeIconButton(
-                        key: const ValueKey('btn_charge_service'),
-                        icon: Icons.room_service_outlined,
-                        label: 'Service',
-                        activeBadge: shortChargeBadge(service),
-                        activeColor: PosColors.amber,
-                        activeBg: PosColors.amberSoft,
-                        activeBorder: PosColors.amberBorder,
-                        tooltip: 'Atur Biaya Service',
-                        onTap: () => widget.onOpenChargeModal(ChargeTab.service),
-                      ),
-                    ),
-                  ],
+                // Single Discount Action Button (Tax & Service hidden)
+                _DiscountActionRow(
+                  key: const ValueKey('btn_charge_discount'),
+                  activeBadge: discountBadge,
+                  shortcutLabel:
+                      ctrl.shortcutLabel(PosShortcutAction.focusDiscount),
+                  onTap: widget.onOpenDiscountModal,
+                  onClear: discountBadge != null ? ctrl.removeDiscount : null,
                 ),
-
-                const SizedBox(height: 11),
+                const SizedBox(height: 10),
 
                 // Summary Lines
                 Row(
@@ -369,58 +461,6 @@ class _CartPanelState extends State<CartPanel> {
                     ],
                   ),
                 ],
-                if (totals.serviceAmount > 0) ...[
-                  const SizedBox(height: 5),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        service.mode == DiscountMode.pct
-                            ? 'Service (${formatCleanDecimal(service.value, maxDecimals: 1)}%)'
-                            : 'Service',
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: PosColors.textSecondary,
-                        ),
-                      ),
-                      Text(
-                        '+${formatRupiah(totals.serviceAmount)}',
-                        style: PosTheme.numStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: PosColors.text,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-                if (totals.taxAmount > 0) ...[
-                  const SizedBox(height: 5),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        tax.mode == DiscountMode.pct
-                            ? 'Tax / PPN (${formatCleanDecimal(tax.value, maxDecimals: 1)}%)'
-                            : 'Tax / PPN',
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: PosColors.textSecondary,
-                        ),
-                      ),
-                      Text(
-                        '+${formatRupiah(totals.taxAmount)}',
-                        style: PosTheme.numStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: PosColors.text,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
                 const SizedBox(height: 8),
                 Container(
                   padding: const EdgeInsets.only(top: 9),
@@ -454,42 +494,7 @@ class _CartPanelState extends State<CartPanel> {
 
                 const SizedBox(height: 12),
 
-                // Payment Methods
-                Row(
-                  children: [
-                    Expanded(
-                      child: _PayMethodChip(
-                        icon: Icons.payments_outlined,
-                        label: 'Tunai',
-                        active: ctrl.paymentMethod == PaymentMethod.tunai,
-                        onTap: () => ctrl.setPaymentMethod(PaymentMethod.tunai),
-                      ),
-                    ),
-                    const SizedBox(width: 7),
-                    Expanded(
-                      child: _PayMethodChip(
-                        icon: Icons.qr_code_2_rounded,
-                        label: 'QRIS',
-                        active: ctrl.paymentMethod == PaymentMethod.qris,
-                        onTap: () => ctrl.setPaymentMethod(PaymentMethod.qris),
-                      ),
-                    ),
-                    const SizedBox(width: 7),
-                    Expanded(
-                      child: _PayMethodChip(
-                        icon: Icons.credit_card_rounded,
-                        label: 'Transfer',
-                        active: ctrl.paymentMethod == PaymentMethod.transfer,
-                        onTap: () =>
-                            ctrl.setPaymentMethod(PaymentMethod.transfer),
-                      ),
-                    ),
-                  ],
-                ),
-
-                const SizedBox(height: 12),
-
-                // Primary Checkout CTA Button
+                // Primary Checkout CTA Button (Metode pembayaran dipilih di Modal Pembayaran)
                 _CheckoutButton(
                   enabled: hasItems,
                   shortcutLabel: ctrl.shortcutLabel(PosShortcutAction.checkout),
@@ -499,6 +504,115 @@ class _CartPanelState extends State<CartPanel> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _DiscountActionRow extends StatefulWidget {
+  final String? activeBadge;
+  final String shortcutLabel;
+  final VoidCallback onTap;
+  final VoidCallback? onClear;
+
+  const _DiscountActionRow({
+    super.key,
+    required this.activeBadge,
+    required this.shortcutLabel,
+    required this.onTap,
+    this.onClear,
+  });
+
+  @override
+  State<_DiscountActionRow> createState() => _DiscountActionRowState();
+}
+
+class _DiscountActionRowState extends State<_DiscountActionRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final isActive = widget.activeBadge != null;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: Container(
+          height: 36,
+          padding: const EdgeInsets.symmetric(horizontal: 11),
+          decoration: BoxDecoration(
+            color: isActive
+                ? PosColors.dangerSoft
+                : (_hovered ? PosColors.surfaceHover : PosColors.surfaceSubtle),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: isActive
+                  ? PosColors.dangerBorder
+                  : (_hovered ? PosColors.borderStrong : PosColors.border),
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                Icons.local_offer_outlined,
+                size: 15,
+                color: isActive ? PosColors.danger : PosColors.textSecondary,
+              ),
+              const SizedBox(width: 7),
+              Text(
+                isActive ? 'Diskon Aktif' : 'Tambah Diskon Belanja',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: isActive ? PosColors.danger : PosColors.textSecondary,
+                ),
+              ),
+              const Spacer(),
+              if (isActive) ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: PosColors.danger,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    widget.activeBadge!,
+                    style: PosTheme.numStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+                if (widget.onClear != null) ...[
+                  const SizedBox(width: 6),
+                  GestureDetector(
+                    onTap: widget.onClear,
+                    child: const Icon(
+                      Icons.close_rounded,
+                      size: 15,
+                      color: PosColors.danger,
+                    ),
+                  ),
+                ],
+              ] else
+                Text(
+                  widget.shortcutLabel,
+                  style: PosTheme.monoStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: PosColors.textMuted,
+                  ),
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -659,175 +773,176 @@ class _CartItemTile extends StatelessWidget {
           ),
         ),
         child: Column(
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              ProductAvatar(
-                name: item.name,
-                category: item.category,
-                imageUrl: item.image,
-                size: 36,
-                borderRadius: 9,
-                fontSize: 11.5,
-              ),
-              const SizedBox(width: 9),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      item.name,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        height: 1.25,
-                        color: PosColors.text,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '${formatRupiah(item.price)} / ${item.unit}',
-                      style: PosTheme.numStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w500,
-                        color: PosColors.textSecondary,
-                      ),
-                    ),
-                  ],
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ProductAvatar(
+                  name: item.name,
+                  category: item.category,
+                  imageUrl: item.image,
+                  size: 36,
+                  borderRadius: 9,
+                  fontSize: 11.5,
                 ),
-              ),
-              Tooltip(
-                message: 'Hapus item',
-                child: InkWell(
-                  onTap: onRemove,
-                  borderRadius: BorderRadius.circular(6),
-                  hoverColor: PosColors.dangerSoft,
-                  child: const SizedBox(
-                    width: 26,
-                    height: 26,
-                    child: Icon(
-                      Icons.close_rounded,
-                      size: 16,
-                      color: PosColors.textMuted,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 9),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              if (item.isWeighted)
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _StepSquareBtn(
-                      label: '−',
-                      tooltip: 'Kurangi 250g',
-                      onTap: () => onAdjustWeight(-0.25),
-                    ),
-                    const SizedBox(width: 5),
-                    Tooltip(
-                      message: 'Ubah berat / beli nominal Rp',
-                      child: InkWell(
-                        onTap: onEditWeight,
-                        borderRadius: BorderRadius.circular(8),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 9,
-                            vertical: 4.5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: PosColors.amberSoft,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: PosColors.amberBorder),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(
-                                Icons.scale_rounded,
-                                size: 12,
-                                color: PosColors.amber,
-                              ),
-                              const SizedBox(width: 5),
-                              Text(
-                                formatShortQty(item),
-                                style: PosTheme.numStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: PosColors.amber,
-                                ),
-                              ),
-                              const SizedBox(width: 5),
-                              const Icon(
-                                Icons.edit_rounded,
-                                size: 11.5,
-                                color: PosColors.amber,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 5),
-                    _StepSquareBtn(
-                      label: '+',
-                      tooltip: 'Tambah 250g',
-                      onTap: () => onAdjustWeight(0.25),
-                    ),
-                  ],
-                )
-              else
-                Container(
-                  decoration: BoxDecoration(
-                    color: PosColors.surface,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: PosColors.borderStrong),
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _QtyStepperBtn(
-                        label: '−',
-                        onTap: () => onAdjustUnit(-1),
-                      ),
-                      Container(
-                        constraints: const BoxConstraints(minWidth: 30),
-                        alignment: Alignment.center,
-                        child: Text(
-                          '${item.qty.round()}',
-                          style: PosTheme.numStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                          ),
+                      Text(
+                        item.name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          height: 1.25,
+                          color: PosColors.text,
                         ),
                       ),
-                      _QtyStepperBtn(
-                        label: '+',
-                        onTap: () => onAdjustUnit(1),
+                      const SizedBox(height: 2),
+                      Text(
+                        '${formatRupiah(item.price)} / ${item.unit}',
+                        style: PosTheme.numStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w500,
+                          color: PosColors.textSecondary,
+                        ),
                       ),
                     ],
                   ),
                 ),
-              Text(
-                formatRupiah(item.subtotal),
-                style: PosTheme.numStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w800,
-                  color: PosColors.text,
+                Tooltip(
+                  message: 'Hapus item',
+                  child: InkWell(
+                    onTap: onRemove,
+                    borderRadius: BorderRadius.circular(6),
+                    hoverColor: PosColors.dangerSoft,
+                    child: const SizedBox(
+                      width: 26,
+                      height: 26,
+                      child: Icon(
+                        Icons.close_rounded,
+                        size: 16,
+                        color: PosColors.textMuted,
+                      ),
+                    ),
+                  ),
                 ),
-              ),
-            ],
-          ),
-        ],
-      ),
+              ],
+            ),
+            const SizedBox(height: 9),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                if (item.isWeighted)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _StepSquareBtn(
+                        label: '−',
+                        tooltip: 'Kurangi 250g',
+                        onTap: () => onAdjustWeight(-0.25),
+                      ),
+                      const SizedBox(width: 5),
+                      Tooltip(
+                        message: 'Ubah berat / beli nominal Rp',
+                        child: InkWell(
+                          onTap: onEditWeight,
+                          borderRadius: BorderRadius.circular(8),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 4.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: PosColors.amberSoft,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: PosColors.amberBorder),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.scale_rounded,
+                                  size: 12,
+                                  color: PosColors.amber,
+                                ),
+                                const SizedBox(width: 5),
+                                Text(
+                                  formatShortQty(item),
+                                  style: PosTheme.numStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: PosColors.amber,
+                                  ),
+                                ),
+                                const SizedBox(width: 5),
+                                const Icon(
+                                  Icons.edit_rounded,
+                                  size: 11.5,
+                                  color: PosColors.amber,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 5),
+                      _StepSquareBtn(
+                        label: '+',
+                        tooltip: 'Tambah 250g',
+                        onTap: () => onAdjustWeight(0.25),
+                      ),
+                    ],
+                  )
+                else
+                  Container(
+                    decoration: BoxDecoration(
+                      color: PosColors.surface,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: PosColors.borderStrong),
+                    ),
+                    clipBehavior: Clip.hardEdge,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _QtyStepperBtn(
+                          label: '−',
+                          onTap: () => onAdjustUnit(-1),
+                        ),
+                        Container(
+                          constraints: const BoxConstraints(minWidth: 34),
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          alignment: Alignment.center,
+                          child: Text(
+                            '${item.qty.round()}',
+                            style: PosTheme.numStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        _QtyStepperBtn(
+                          label: '+',
+                          onTap: () => onAdjustUnit(1),
+                        ),
+                      ],
+                    ),
+                  ),
+                Text(
+                  formatRupiah(item.subtotal),
+                  style: PosTheme.numStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                    color: PosColors.text,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -848,26 +963,27 @@ class _StepSquareBtn extends StatelessWidget {
   Widget build(BuildContext context) {
     return Tooltip(
       message: tooltip,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(7),
-        hoverColor: PosColors.primarySoft,
-        child: Container(
-          width: 26,
-          height: 26,
-          decoration: BoxDecoration(
-            color: PosColors.surface,
-            borderRadius: BorderRadius.circular(7),
-            border: Border.all(color: PosColors.borderStrong),
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            label,
-            style: const TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w700,
-              color: PosColors.text,
-              height: 1,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: Container(
+            width: 26,
+            height: 26,
+            decoration: BoxDecoration(
+              color: PosColors.surface,
+              borderRadius: BorderRadius.circular(7),
+              border: Border.all(color: PosColors.borderStrong),
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                height: 1,
+              ),
             ),
           ),
         ),
@@ -884,178 +1000,23 @@ class _QtyStepperBtn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      hoverColor: PosColors.primarySoft,
-      child: SizedBox(
-        width: 29,
-        height: 28,
-        child: Center(
-          child: Text(
-            label,
-            style: const TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w700,
-              color: PosColors.text,
-              height: 1,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ChargeIconButton extends StatefulWidget {
-  final IconData icon;
-  final String label;
-  final String? activeBadge;
-  final Color activeColor;
-  final Color activeBg;
-  final Color activeBorder;
-  final String tooltip;
-  final VoidCallback onTap;
-
-  const _ChargeIconButton({
-    super.key,
-    required this.icon,
-    required this.label,
-    this.activeBadge,
-    required this.activeColor,
-    required this.activeBg,
-    required this.activeBorder,
-    required this.tooltip,
-    required this.onTap,
-  });
-
-  @override
-  State<_ChargeIconButton> createState() => _ChargeIconButtonState();
-}
-
-class _ChargeIconButtonState extends State<_ChargeIconButton> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final isActive = widget.activeBadge != null;
-    final bg = isActive
-        ? widget.activeBg
-        : (_hovered ? PosColors.surfaceHover : PosColors.surfaceSubtle);
-    final border = isActive
-        ? widget.activeBorder
-        : (_hovered ? PosColors.primaryBorder : PosColors.border);
-    final fg = isActive
-        ? widget.activeColor
-        : (_hovered ? PosColors.primary : PosColors.textSecondary);
-
-    return Tooltip(
-      message: widget.tooltip,
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
-        child: GestureDetector(
-          onTap: widget.onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 130),
-            height: 36,
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            decoration: BoxDecoration(
-              color: bg,
-              borderRadius: BorderRadius.circular(9),
-              border: Border.all(color: border, width: isActive ? 1.4 : 1),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(widget.icon, size: 15, color: fg),
-                const SizedBox(width: 4),
-                Flexible(
-                  child: Text(
-                    isActive ? widget.activeBadge! : widget.label,
-                    overflow: TextOverflow.ellipsis,
-                    style: PosTheme.numStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: fg,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _PayMethodChip extends StatefulWidget {
-  final IconData icon;
-  final String label;
-  final bool active;
-  final VoidCallback onTap;
-
-  const _PayMethodChip({
-    required this.icon,
-    required this.label,
-    required this.active,
-    required this.onTap,
-  });
-
-  @override
-  State<_PayMethodChip> createState() => _PayMethodChipState();
-}
-
-class _PayMethodChipState extends State<_PayMethodChip> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final active = widget.active;
-
     return MouseRegion(
       cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 140),
-          height: 38,
-          decoration: BoxDecoration(
-            color: active ? PosColors.primarySoft : PosColors.surfaceSubtle,
-            borderRadius: BorderRadius.circular(9),
-            border: Border.all(
-              color: active
-                  ? PosColors.primary
-                  : (_hovered ? PosColors.primaryBorder : PosColors.border),
-              width: 1.5,
-            ),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  widget.icon,
-                  size: 14.5,
-                  color: active ? PosColors.primary : PosColors.textSecondary,
-                ),
-                const SizedBox(width: 4),
-                Flexible(
-                  child: Text(
-                    widget.label,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: active ? PosColors.primary : PosColors.textSecondary,
-                    ),
-                  ),
-                ),
-              ],
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: SizedBox(
+          width: 28,
+          height: 28,
+          child: Center(
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                height: 1,
+                color: PosColors.text,
+              ),
             ),
           ),
         ),
@@ -1084,67 +1045,61 @@ class _CheckoutButtonState extends State<_CheckoutButton> {
 
   @override
   Widget build(BuildContext context) {
-    final enabled = widget.enabled;
+    final bg = !widget.enabled
+        ? PosColors.primary.withValues(alpha: 0.42)
+        : (_hovered ? PosColors.primaryHover : PosColors.primary);
 
     return MouseRegion(
-      cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.forbidden,
+      cursor:
+          widget.enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
-        onTap: enabled ? widget.onTap : null,
-        child: AnimatedOpacity(
+        onTap: widget.enabled ? widget.onTap : null,
+        child: AnimatedContainer(
           duration: const Duration(milliseconds: 140),
-          opacity: enabled ? 1.0 : 0.48,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 140),
-            height: 48,
-            padding: const EdgeInsets.symmetric(horizontal: 18),
-            decoration: BoxDecoration(
-              color: _hovered && enabled
-                  ? PosColors.primaryHover
-                  : PosColors.primary,
-              borderRadius: BorderRadius.circular(12),
-              boxShadow: enabled
-                  ? [
-                      BoxShadow(
-                        color: PosColors.primary.withValues(alpha: 0.25),
-                        blurRadius: 10,
-                        offset: const Offset(0, 3),
-                      ),
-                    ]
-                  : null,
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Text(
-                  'Bayar Sekarang',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 15,
+          height: 46,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(12),
+            boxShadow: widget.enabled
+                ? [
+                    BoxShadow(
+                      color: PosColors.primary.withValues(alpha: 0.25),
+                      blurRadius: 14,
+                      offset: const Offset(0, 5),
+                    ),
+                  ]
+                : null,
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                'Bayar Sekarang',
+                style: TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w800,
+                  color: Colors.white,
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.18),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  widget.shortcutLabel,
+                  style: PosTheme.monoStyle(
+                    fontSize: 11.5,
                     fontWeight: FontWeight.w700,
+                    color: Colors.white,
                   ),
                 ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.2),
-                    borderRadius: BorderRadius.circular(5),
-                    border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.35),
-                    ),
-                  ),
-                  child: Text(
-                    widget.shortcutLabel,
-                    style: PosTheme.monoStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.white,
-                    ),
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),

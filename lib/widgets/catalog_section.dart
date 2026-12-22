@@ -14,7 +14,7 @@ class CatalogSection extends StatefulWidget {
   final ValueChanged<String> onSearchSubmitted;
   final ValueChanged<Product> onProductTap;
   final ValueChanged<Product> onOpenWeightModal;
-  final ValueChanged<Product> onEditProduct;
+  final ValueChanged<Product>? onEditProduct;
   final ValueChanged<int>? onGridColumnsChanged;
 
   const CatalogSection({
@@ -25,7 +25,7 @@ class CatalogSection extends StatefulWidget {
     required this.onSearchSubmitted,
     required this.onProductTap,
     required this.onOpenWeightModal,
-    required this.onEditProduct,
+    this.onEditProduct,
     this.onGridColumnsChanged,
   });
 
@@ -225,7 +225,9 @@ class _CatalogSectionState extends State<CatalogSection> {
                               onOpenWeight: product.isWeighted
                                   ? () => widget.onOpenWeightModal(product)
                                   : null,
-                              onEdit: () => widget.onEditProduct(product),
+                              onEdit: widget.onEditProduct != null
+                                  ? () => widget.onEditProduct!(product)
+                                  : null,
                             );
                           },
                         ),
@@ -429,7 +431,7 @@ class _EmptyCatalogView extends StatelessWidget {
           const SizedBox(
             width: 320,
             child: Text(
-              'Coba kata kunci lain, pilih kategori "Semua", atau tambahkan barang baru.',
+              'Coba kata kunci lain atau pilih kategori "Semua" untuk melihat katalog kios.',
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 13,

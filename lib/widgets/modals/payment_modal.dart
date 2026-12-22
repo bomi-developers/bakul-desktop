@@ -7,7 +7,7 @@ import '../../utils/formatters.dart';
 import 'modal_shell.dart';
 
 class PaymentResult {
-  final PaymentMethod method;
+  final PaymentMethodOption method;
   final int paidAmount;
   final String transferRef;
 
@@ -28,28 +28,34 @@ class PaymentModal extends StatefulWidget {
 }
 
 class _PaymentModalState extends State<PaymentModal> {
-  late PaymentMethod _method;
+  late PaymentMethodOption _method;
   late final TextEditingController _cashCtrl;
   late final TextEditingController _refCtrl;
   final FocusNode _cashFocus = FocusNode();
+  bool _copiedAccount = false;
 
   @override
   void initState() {
     super.initState();
-    _method = widget.controller.paymentMethod;
+    _method = widget.controller.selectedPaymentMethod;
     final total = widget.controller.totals.total;
     _cashCtrl = TextEditingController(text: total.toString());
     _refCtrl = TextEditingController();
 
-    if (_method == PaymentMethod.tunai) {
+    if (_method.isCash) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        _cashFocus.requestFocus();
-        _cashCtrl.selection = TextSelection(
-          baseOffset: 0,
-          extentOffset: _cashCtrl.text.length,
-        );
+        _focusCashInput();
       });
     }
+  }
+
+  void _focusCashInput() {
+    if (!mounted) return;
+    _cashFocus.requestFocus();
+    _cashCtrl.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: _cashCtrl.text.length,
+    );
   }
 
   @override
@@ -72,424 +78,502 @@ class _PaymentModalState extends State<PaymentModal> {
     return sorted.take(5).toList();
   }
 
+  void _selectMethod(PaymentMethodOption m) {
+    setState(() {
+      _method = m;
+      _copiedAccount = false;
+    });
+    widget.controller.setPaymentMethodOption(m);
+    if (m.isCash) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _focusCashInput());
+    }
+  }
+
+  void _copyAccountNumber() {
+    if (!_method.hasAccountNumber) return;
+    Clipboard.setData(ClipboardData(text: _method.accountNumber));
+    setState(() => _copiedAccount = true);
+    widget.controller.showToast(
+      'Nomor rekening ${_method.name} disalin: ${_method.accountNumber}',
+    );
+  }
+
   void _complete() {
     final total = widget.controller.totals.total;
     final cash = int.tryParse(_cashCtrl.text) ?? 0;
-    if (_method == PaymentMethod.tunai && cash < total) return;
+    if (_method.isCash && cash < total) return;
 
-    widget.controller.setPaymentMethod(_method);
+    widget.controller.setPaymentMethodOption(_method);
     Navigator.of(context).pop(
       PaymentResult(
         method: _method,
-        paidAmount: _method == PaymentMethod.tunai ? cash : total,
+        paidAmount: _method.isCash ? cash : total,
         transferRef: _refCtrl.text.trim(),
       ),
     );
   }
 
+  IconData _iconForMethod(PaymentMethodOption m) {
+    if (m.isCash) return Icons.payments_outlined;
+    if (m.isQris) return Icons.qr_code_2_rounded;
+    if (m.code.toUpperCase().contains('EDC')) return Icons.credit_card_rounded;
+    return Icons.account_balance_outlined;
+  }
+
   @override
   Widget build(BuildContext context) {
     final ctrl = widget.controller;
+    final methods = ctrl.paymentMethods;
     final total = ctrl.totals.total;
-    final cust = ctrl.customerName.trim().isEmpty
-        ? 'Pelanggan Umum'
-        : ctrl.customerName.trim();
+    final cust = ctrl.customerDisplayName;
     final cashReceived = int.tryParse(_cashCtrl.text) ?? 0;
     final diff = cashReceived - total;
-    final canComplete =
-        _method != PaymentMethod.tunai || cashReceived >= total;
+    final canComplete = !_method.isCash || cashReceived >= total;
     final suggestions = _buildQuickCashSuggestions(total);
 
-    return CallbackShortcuts(
-      bindings: <ShortcutActivator, VoidCallback>{
-        const SingleActivator(LogicalKeyboardKey.digit1, alt: true): () {
-          setState(() => _method = PaymentMethod.tunai);
-          ctrl.setPaymentMethod(PaymentMethod.tunai);
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            _cashFocus.requestFocus();
-          });
-        },
-        const SingleActivator(LogicalKeyboardKey.digit2, alt: true): () {
-          setState(() => _method = PaymentMethod.qris);
-          ctrl.setPaymentMethod(PaymentMethod.qris);
-        },
-        const SingleActivator(LogicalKeyboardKey.digit3, alt: true): () {
-          setState(() => _method = PaymentMethod.transfer);
-          ctrl.setPaymentMethod(PaymentMethod.transfer);
-        },
-        const SingleActivator(LogicalKeyboardKey.f1): () {
-          if (_method == PaymentMethod.tunai) {
-            setState(() => _cashCtrl.text = total.toString());
-          }
-        },
-        const SingleActivator(LogicalKeyboardKey.keyP, alt: true): () {
-          if (_method == PaymentMethod.tunai) {
-            setState(() => _cashCtrl.text = total.toString());
-          }
-        },
-        const SingleActivator(LogicalKeyboardKey.f2): () {
-          if (canComplete) _complete();
-        },
-        const SingleActivator(LogicalKeyboardKey.enter, control: true): () {
-          if (canComplete) _complete();
-        },
-        const SingleActivator(LogicalKeyboardKey.enter): () {
-          if (canComplete) _complete();
-        },
+    final bindings = <ShortcutActivator, VoidCallback>{
+      const SingleActivator(LogicalKeyboardKey.f1): () {
+        if (_method.isCash) {
+          setState(() => _cashCtrl.text = total.toString());
+        }
       },
+      const SingleActivator(LogicalKeyboardKey.keyP, alt: true): () {
+        if (_method.isCash) {
+          setState(() => _cashCtrl.text = total.toString());
+        }
+      },
+      const SingleActivator(LogicalKeyboardKey.f2): () {
+        if (canComplete) _complete();
+      },
+      const SingleActivator(LogicalKeyboardKey.enter, control: true): () {
+        if (canComplete) _complete();
+      },
+      const SingleActivator(LogicalKeyboardKey.enter): () {
+        if (canComplete) _complete();
+      },
+    };
+
+    final digitKeys = [
+      LogicalKeyboardKey.digit1,
+      LogicalKeyboardKey.digit2,
+      LogicalKeyboardKey.digit3,
+      LogicalKeyboardKey.digit4,
+      LogicalKeyboardKey.digit5,
+    ];
+    for (var i = 0; i < methods.length && i < digitKeys.length; i++) {
+      final targetMethod = methods[i];
+      bindings[SingleActivator(digitKeys[i], alt: true)] =
+          () => _selectMethod(targetMethod);
+    }
+
+    return CallbackShortcuts(
+      bindings: bindings,
       child: Focus(
         autofocus: true,
         child: PosModalShell(
-      maxWidth: 520,
-      titleWidget: PosModalTitle(
-        title: 'Pembayaran',
-        subtitle:
-            '${ctrl.currentOrderCode} • $cust • ${ctrl.cashierName} (${ctrl.activeShift.name})',
-      ),
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // Gradient Total Banner
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [PosColors.primary, PosColors.primaryDark],
+          maxWidth: 550,
+          titleWidget: PosModalTitle(
+            title: 'Pembayaran',
+            subtitle:
+                '${ctrl.currentOrderCode} • $cust • ${ctrl.cashierName}${ctrl.activeKios != null ? ' • ${ctrl.activeKios!.name}' : ''}',
+          ),
+          body: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Gradient Total Banner
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [PosColors.primary, PosColors.primaryDark],
+                  ),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Total Tagihan',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white.withValues(alpha: 0.9),
+                      ),
+                    ),
+                    Text(
+                      formatRupiah(total),
+                      style: PosTheme.numStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  'Total Tagihan',
+              const SizedBox(height: 14),
+
+              // Dynamic Payment Method List (from server / GET /metode-pembayaran)
+              const Text(
+                'Metode Pembayaran',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: PosColors.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 7),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: methods.map((m) {
+                  final active = _method.id == m.id;
+                  return MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => _selectMethod(m),
+                      child: Container(
+                        key: ValueKey('pay_method_${m.id}'),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 9,
+                        ),
+                        decoration: BoxDecoration(
+                          color:
+                              active ? PosColors.primary : PosColors.surface,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color:
+                                active ? PosColors.primary : PosColors.border,
+                            width: 1.4,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              _iconForMethod(m),
+                              size: 15,
+                              color: active
+                                  ? Colors.white
+                                  : PosColors.textSecondary,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              m.name,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: active ? Colors.white : PosColors.text,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 16),
+
+              // Dynamic Body based on Selected Payment Method
+              if (_method.isCash) ...[
+                const Text(
+                  'Uang Diterima (Rp)',
                   style: TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                    color: Colors.white.withValues(alpha: 0.9),
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: PosColors.textSecondary,
                   ),
                 ),
-                Text(
-                  formatRupiah(total),
+                const SizedBox(height: 7),
+                TextField(
+                  controller: _cashCtrl,
+                  focusNode: _cashFocus,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  onChanged: (_) => setState(() {}),
+                  onSubmitted: (_) {
+                    if (canComplete) _complete();
+                  },
                   style: PosTheme.numStyle(
-                    fontSize: 24,
+                    fontSize: 22,
                     fontWeight: FontWeight.w800,
-                    color: Colors.white,
+                  ),
+                  decoration: InputDecoration(
+                    prefixText: 'Rp ',
+                    prefixStyle: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: PosColors.textMuted,
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 14,
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(
+                        color: PosColors.borderStrong,
+                        width: 2,
+                      ),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(
+                        color: PosColors.primary,
+                        width: 2,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+
+                // Quick Cash Chips
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: suggestions.asMap().entries.map((entry) {
+                    final val = entry.value;
+                    final label = entry.key == 0 && val == total
+                        ? 'Uang Pas'
+                        : formatRupiah(val);
+                    return PosQuickChip(
+                      label: label,
+                      onTap: () =>
+                          setState(() => _cashCtrl.text = val.toString()),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 14),
+
+                // Change / Insufficient Box
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+                  decoration: BoxDecoration(
+                    color:
+                        diff < 0 ? PosColors.dangerSoft : PosColors.primarySoft,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: diff < 0
+                          ? PosColors.dangerBorder
+                          : PosColors.primaryBorder,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'Kembalian',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: diff < 0 ? PosColors.danger : PosColors.text,
+                        ),
+                      ),
+                      Text(
+                        diff < 0
+                            ? 'Kurang ${formatRupiah(diff.abs())}'
+                            : formatRupiah(diff),
+                        style: PosTheme.numStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          color:
+                              diff < 0 ? PosColors.danger : PosColors.primary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ] else ...[
+                // Non-cash Method Details (QRIS or Transfer/EDC with server no_rekening)
+                if (_method.isQris)
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    margin: const EdgeInsets.only(bottom: 12),
+                    decoration: BoxDecoration(
+                      color: PosColors.surfaceSubtle,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: PosColors.border),
+                    ),
+                    child: Column(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 11,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: PosColors.primarySoft,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            '${_method.name.toUpperCase()} • ${_method.accountHolder}',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.6,
+                              color: PosColors.primary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: PosColors.border),
+                          ),
+                          child: const CustomPaint(
+                            size: Size(134, 134),
+                            painter: _QrisVectorPainter(),
+                          ),
+                        ),
+                        if (_method.hasAccountNumber) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            _method.accountNumber,
+                            style: PosTheme.monoStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: PosColors.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  )
+                else
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    margin: const EdgeInsets.only(bottom: 12),
+                    decoration: BoxDecoration(
+                      color: PosColors.surfaceSubtle,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: PosColors.border),
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            color: PosColors.primarySoft,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          alignment: Alignment.center,
+                          child: Icon(
+                            _iconForMethod(_method),
+                            size: 20,
+                            color: PosColors.primary,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _method.name,
+                                style: const TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: PosColors.text,
+                                ),
+                              ),
+                              if (_method.hasAccountNumber) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  _method.accountNumber,
+                                  style: PosTheme.monoStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w800,
+                                    color: PosColors.primary,
+                                  ),
+                                ),
+                              ],
+                              if (_method.accountHolder.isNotEmpty) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  'a.n. ${_method.accountHolder}',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: PosColors.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        if (_method.hasAccountNumber) ...[
+                          const SizedBox(width: 8),
+                          PosSecondaryBtn(
+                            label: _copiedAccount ? 'Disalin' : 'Salin',
+                            icon: _copiedAccount
+                                ? Icons.check_rounded
+                                : Icons.copy_rounded,
+                            onTap: _copyAccountNumber,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+
+                const Text(
+                  'Referensi / Catatan Pembayaran (Opsional)',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: PosColors.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: _refCtrl,
+                  style: const TextStyle(fontSize: 13.5),
+                  decoration: InputDecoration(
+                    hintText: 'Contoh: a.n. Ibu Sari / No. Ref 4821',
+                    hintStyle: const TextStyle(color: PosColors.textMuted),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 11,
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: const BorderSide(
+                        color: PosColors.borderStrong,
+                        width: 1.5,
+                      ),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: const BorderSide(
+                        color: PosColors.primary,
+                        width: 1.5,
+                      ),
+                    ),
                   ),
                 ),
               ],
-            ),
+            ],
           ),
-          const SizedBox(height: 14),
-
-          // Method Switcher Tabs
-          Row(
-            children: PaymentMethod.values.map((m) {
-              final active = _method == m;
-              return Expanded(
-                child: Padding(
-                  padding: EdgeInsets.only(
-                    right: m == PaymentMethod.values.last ? 0 : 8,
-                  ),
-                  child: InkWell(
-                    onTap: () {
-                      setState(() => _method = m);
-                      ctrl.setPaymentMethod(m);
-                    },
-                    borderRadius: BorderRadius.circular(10),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 140),
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color:
-                            active ? PosColors.primarySoft : PosColors.surface,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: active ? PosColors.primary : PosColors.border,
-                          width: 1.5,
-                        ),
-                      ),
-                      alignment: Alignment.center,
-                      child: Text(
-                        m.modalLabel,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: active ? PosColors.primary : PosColors.text,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              );
-            }).toList(),
-          ),
-          const SizedBox(height: 16),
-
-          // Dynamic Section by Method
-          if (_method == PaymentMethod.tunai) ...[
-            const Text(
-              'Uang Diterima (Rp)',
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w700,
-                color: PosColors.textSecondary,
-              ),
+          footerActions: [
+            PosGhostBtn(
+              label: 'Kembali (Esc)',
+              onTap: () => Navigator.of(context).pop(),
             ),
-            const SizedBox(height: 7),
-            TextField(
-              controller: _cashCtrl,
-              focusNode: _cashFocus,
-              keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              onChanged: (_) => setState(() {}),
-              onSubmitted: (_) {
-                if (canComplete) _complete();
-              },
-              style: PosTheme.numStyle(
-                fontSize: 22,
-                fontWeight: FontWeight.w800,
-              ),
-              decoration: InputDecoration(
-                prefixText: 'Rp ',
-                prefixStyle: const TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
-                  color: PosColors.textMuted,
-                ),
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 14,
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: const BorderSide(
-                    color: PosColors.borderStrong,
-                    width: 2,
-                  ),
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: const BorderSide(
-                    color: PosColors.primary,
-                    width: 2,
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-
-            // Quick Cash Chips
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: suggestions.asMap().entries.map((entry) {
-                final val = entry.value;
-                final label = entry.key == 0 && val == total
-                    ? 'Uang Pas'
-                    : formatRupiah(val);
-                return PosQuickChip(
-                  label: label,
-                  onTap: () => setState(() => _cashCtrl.text = val.toString()),
-                );
-              }).toList(),
-            ),
-            const SizedBox(height: 14),
-
-            // Change / Insufficient Box
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 140),
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
-              decoration: BoxDecoration(
-                color: diff < 0 ? PosColors.dangerSoft : PosColors.primarySoft,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: diff < 0
-                      ? PosColors.dangerBorder
-                      : PosColors.primaryBorder,
-                ),
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    'Kembalian',
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      color: diff < 0 ? PosColors.danger : PosColors.text,
-                    ),
-                  ),
-                  Text(
-                    diff < 0
-                        ? 'Kurang ${formatRupiah(diff.abs())}'
-                        : formatRupiah(diff),
-                    style: PosTheme.numStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                      color: diff < 0 ? PosColors.danger : PosColors.primary,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ] else if (_method == PaymentMethod.qris) ...[
-            Container(
-              padding: const EdgeInsets.all(18),
-              decoration: BoxDecoration(
-                color: PosColors.surfaceSubtle,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: PosColors.border),
-              ),
-              child: Column(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 11,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: PosColors.primarySoft,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: const Text(
-                      'QRIS • SAYUR SEGAR',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 0.8,
-                        color: PosColors.primary,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: PosColors.border),
-                      boxShadow: PosTheme.shadowSm,
-                    ),
-                    child: const CustomPaint(
-                      size: Size(148, 148),
-                      painter: _QrisVectorPainter(),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    width: 320,
-                    child: Text.rich(
-                      TextSpan(
-                        text: 'Minta pelanggan scan QRIS sebesar ',
-                        style: const TextStyle(
-                          fontSize: 13,
-                          color: PosColors.textSecondary,
-                          height: 1.45,
-                        ),
-                        children: [
-                          TextSpan(
-                            text: formatRupiah(total),
-                            style: PosTheme.numStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w800,
-                              color: PosColors.text,
-                            ),
-                          ),
-                          const TextSpan(
-                            text:
-                                ' lalu klik konfirmasi setelah pembayaran masuk.',
-                          ),
-                        ],
-                      ),
-                      textAlign: TextAlign.center,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ] else ...[
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: PosColors.surfaceSubtle,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: PosColors.border),
-              ),
-              child: const Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Rekening Toko Sayur Segar',
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w800,
-                      color: PosColors.text,
-                    ),
-                  ),
-                  SizedBox(height: 4),
-                  Text(
-                    'BCA 8210-4451-90 • Mandiri 137-00-9812445-1',
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: PosColors.textSecondary,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-            const Text(
-              'Catatan / 4 Digit Terakhir Ref (Opsional)',
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w700,
-                color: PosColors.textSecondary,
-              ),
-            ),
-            const SizedBox(height: 6),
-            TextField(
-              controller: _refCtrl,
-              style: const TextStyle(fontSize: 13.5),
-              decoration: InputDecoration(
-                hintText: 'Contoh: BCA a.n. Ibu Sari / EDC 4821',
-                hintStyle: const TextStyle(color: PosColors.textMuted),
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 11,
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(10),
-                  borderSide: const BorderSide(
-                    color: PosColors.borderStrong,
-                    width: 1.5,
-                  ),
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(10),
-                  borderSide: const BorderSide(
-                    color: PosColors.primary,
-                    width: 1.5,
-                  ),
-                ),
-              ),
+            PosPrimaryBtn(
+              label: 'Selesaikan & Cetak Struk (F2)',
+              onTap: canComplete ? _complete : null,
             ),
           ],
-        ],
-      ),
-      footerActions: [
-        PosGhostBtn(
-          label: 'Kembali (Esc)',
-          onTap: () => Navigator.of(context).pop(),
         ),
-        PosPrimaryBtn(
-          label: 'Selesaikan & Cetak Struk (F2)',
-          onTap: canComplete ? _complete : null,
-        ),
-      ],
-      ),
       ),
     );
   }

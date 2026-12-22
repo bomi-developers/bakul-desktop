@@ -1,5 +1,5 @@
+import 'dart:async';
 import 'package:material_ui/material_ui.dart';
-import '../../data/default_products.dart';
 import '../../models/pos_models.dart';
 import '../../state/pos_controller.dart';
 import '../../theme/pos_theme.dart';
@@ -21,77 +21,219 @@ class HistoryModal extends StatefulWidget {
 }
 
 class _HistoryModalState extends State<HistoryModal> {
-  String _shiftFilter = 'all';
+  static const int _pageSize = 5;
+
+  final TextEditingController _searchCtrl = TextEditingController();
+  DateTime? _selectedDate; // null = Semua Tanggal
+  String _searchQuery = '';
+  int _page = 1;
+  String? _loadingDetailId;
+  Timer? _detailTimer;
+
+  @override
+  void dispose() {
+    _detailTimer?.cancel();
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  bool _sameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _selectedDate ?? now,
+      firstDate: now.subtract(const Duration(days: 365)),
+      lastDate: now,
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        _selectedDate = picked;
+        _page = 1;
+      });
+    }
+  }
+
+  void _openDetailReceipt(TransactionRecord trx) {
+    if (_loadingDetailId != null) return;
+    setState(() => _loadingDetailId = trx.id);
+    _detailTimer?.cancel();
+    // Simulate GET /penjualan/{id} detail loading briefly for realistic UI
+    _detailTimer = Timer(const Duration(milliseconds: 220), () {
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      widget.onViewReceipt(trx);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
-    final allTrx = widget.controller.transactions;
+    final ctrl = widget.controller;
+    final allTrx = ctrl.transactions;
     final now = DateTime.now();
+    final q = _searchQuery.trim().toLowerCase();
 
-    bool matchesShift(TransactionRecord t) =>
-        _shiftFilter == 'all' || t.shiftId == _shiftFilter;
-
-    final filtered = allTrx.where(matchesShift).toList();
-    final todayFiltered = filtered.where((t) {
-      return t.timestamp.year == now.year &&
-          t.timestamp.month == now.month &&
-          t.timestamp.day == now.day;
+    final filtered = allTrx.where((t) {
+      if (_selectedDate != null && !_sameDay(t.timestamp, _selectedDate!)) {
+        return false;
+      }
+      if (q.isNotEmpty) {
+        return t.id.toLowerCase().contains(q) ||
+            t.customerName.toLowerCase().contains(q) ||
+            t.cashierName.toLowerCase().contains(q) ||
+            t.paymentMethodName.toLowerCase().contains(q);
+      }
+      return true;
     }).toList();
 
-    final totalRev = todayFiltered.fold<int>(0, (sum, t) => sum + t.total);
-    final cashRev = todayFiltered
-        .where((t) => t.paymentMethod == PaymentMethod.tunai)
+    final totalPages = (filtered.length / _pageSize).ceil().clamp(1, 999);
+    final safePage = _page.clamp(1, totalPages);
+    final start = (safePage - 1) * _pageSize;
+    final pageItems = filtered.skip(start).take(_pageSize).toList();
+
+    final totalRev = filtered.fold<int>(0, (sum, t) => sum + t.total);
+    final cashRev = filtered
+        .where((t) => t.isCashPayment)
         .fold<int>(0, (sum, t) => sum + t.total);
     final nonCashRev = totalRev - cashRev;
 
-    final filterLabel = _shiftFilter == 'all'
-        ? 'Semua Shift'
-        : (kShifts[_shiftFilter]?.fullLabel ?? 'Shift 1 (Pagi)');
+    final dateLabel = _selectedDate == null
+        ? 'Semua Tanggal'
+        : (_sameDay(_selectedDate!, now)
+            ? 'Hari Ini (${formatFullDateId(_selectedDate!)})'
+            : formatFullDateId(_selectedDate!));
 
     return PosModalShell(
-      maxWidth: 680,
+      maxWidth: 740,
       titleWidget: PosModalTitle(
-        title: 'Riwayat Transaksi & Rekap Hari Ini',
-        subtitle: '${formatFullDateId(now)} • $filterLabel',
+        title: 'Riwayat Transaksi',
+        subtitle:
+            '${ctrl.activeKios?.name ?? 'Kios'} • $dateLabel • ${filtered.length} transaksi',
       ),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Shift Filter Tabs
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Container(
-              padding: const EdgeInsets.all(4),
-              decoration: BoxDecoration(
-                color: PosColors.surfaceSubtle,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: PosColors.border),
+          // Search & Date Filter Toolbar
+          Row(
+            children: [
+              // Search invoice / customer
+              Expanded(
+                child: SizedBox(
+                  height: 38,
+                  child: TextField(
+                    key: const ValueKey('input_history_search'),
+                    controller: _searchCtrl,
+                    onChanged: (v) => setState(() {
+                      _searchQuery = v;
+                      _page = 1;
+                    }),
+                    style: const TextStyle(fontSize: 13),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      prefixIcon: const Icon(
+                        Icons.search_rounded,
+                        size: 17,
+                        color: PosColors.textMuted,
+                      ),
+                      suffixIcon: _searchQuery.isNotEmpty
+                          ? IconButton(
+                              onPressed: () {
+                                _searchCtrl.clear();
+                                setState(() {
+                                  _searchQuery = '';
+                                  _page = 1;
+                                });
+                              },
+                              icon: const Icon(Icons.close_rounded, size: 15),
+                            )
+                          : null,
+                      hintText: 'Cari no. invoice atau nama customer...',
+                      hintStyle: const TextStyle(
+                        color: PosColors.textMuted,
+                        fontSize: 12.5,
+                      ),
+                      filled: true,
+                      fillColor: PosColors.surfaceSubtle,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(9),
+                        borderSide: const BorderSide(color: PosColors.border),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(9),
+                        borderSide: const BorderSide(
+                          color: PosColors.primary,
+                          width: 1.5,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _ShiftTab(
-                    label: 'Semua Shift',
-                    active: _shiftFilter == 'all',
-                    onTap: () => setState(() => _shiftFilter = 'all'),
-                  ),
-                  const SizedBox(width: 4),
-                  _ShiftTab(
-                    label: 'Shift 1 (Pagi)',
-                    active: _shiftFilter == 'shift-1',
-                    onTap: () => setState(() => _shiftFilter = 'shift-1'),
-                  ),
-                  const SizedBox(width: 4),
-                  _ShiftTab(
-                    label: 'Shift 2 (Sore)',
-                    active: _shiftFilter == 'shift-2',
-                    onTap: () => setState(() => _shiftFilter = 'shift-2'),
-                  ),
-                ],
+              const SizedBox(width: 8),
+
+              // Quick Date Filter Chips
+              _DateFilterChip(
+                label: 'Semua',
+                active: _selectedDate == null,
+                onTap: () => setState(() {
+                  _selectedDate = null;
+                  _page = 1;
+                }),
               ),
-            ),
+              const SizedBox(width: 5),
+              _DateFilterChip(
+                label: 'Hari Ini',
+                active: _selectedDate != null && _sameDay(_selectedDate!, now),
+                onTap: () => setState(() {
+                  _selectedDate = now;
+                  _page = 1;
+                }),
+              ),
+              const SizedBox(width: 5),
+              MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _pickDate,
+                  child: Container(
+                    height: 36,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    decoration: BoxDecoration(
+                      color: PosColors.surface,
+                      borderRadius: BorderRadius.circular(9),
+                      border: Border.all(color: PosColors.borderStrong),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.calendar_month_outlined,
+                          size: 15,
+                          color: PosColors.primary,
+                        ),
+                        SizedBox(width: 5),
+                        Text(
+                          'Pilih Tgl',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: PosColors.text,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
 
           // 4 KPI Stat Cards
           Row(
@@ -106,8 +248,8 @@ class _HistoryModalState extends State<HistoryModal> {
               const SizedBox(width: 10),
               Expanded(
                 child: _StatCard(
-                  label: 'Jumlah Transaksi',
-                  value: '${todayFiltered.length}',
+                  label: 'Transaksi',
+                  value: '${filtered.length}',
                 ),
               ),
               const SizedBox(width: 10),
@@ -120,49 +262,48 @@ class _HistoryModalState extends State<HistoryModal> {
               const SizedBox(width: 10),
               Expanded(
                 child: _StatCard(
-                  label: 'QRIS & Transfer',
+                  label: 'Non-Tunai',
                   value: formatRupiah(nonCashRev),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
 
           // Transaction List or Empty State
-          if (filtered.isEmpty)
+          if (pageItems.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 28),
               child: Column(
                 children: [
                   Container(
-                    width: 54,
-                    height: 54,
+                    width: 52,
+                    height: 52,
                     decoration: BoxDecoration(
                       color: PosColors.primarySoft,
-                      borderRadius: BorderRadius.circular(15),
+                      borderRadius: BorderRadius.circular(14),
                     ),
                     alignment: Alignment.center,
                     child: const Icon(
                       Icons.receipt_long_outlined,
-                      size: 26,
+                      size: 25,
                       color: PosColors.primary,
                     ),
                   ),
                   const SizedBox(height: 10),
-                  Text(
-                    'Belum ada transaksi pada $filterLabel',
-                    style: const TextStyle(
-                      fontSize: 15,
+                  const Text(
+                    'Tidak ada transaksi yang cocok',
+                    style: TextStyle(
+                      fontSize: 14.5,
                       fontWeight: FontWeight.w800,
                       color: PosColors.text,
                     ),
                   ),
-                  const SizedBox(height: 5),
+                  const SizedBox(height: 4),
                   const Text(
-                    'Transaksi yang sudah selesai akan muncul otomatis di sini dan struknya bisa dilihat ulang.',
-                    textAlign: TextAlign.center,
+                    'Coba ubah tanggal atau kata kunci pencarian invoice / customer.',
                     style: TextStyle(
-                      fontSize: 13,
+                      fontSize: 12.5,
                       color: PosColors.textSecondary,
                     ),
                   ),
@@ -171,15 +312,13 @@ class _HistoryModalState extends State<HistoryModal> {
             )
           else
             Column(
-              children: filtered.take(30).map((t) {
-                final isShift1 = t.shiftId == 'shift-1';
-                final shiftShort =
-                    kShifts[t.shiftId]?.shortLabel ?? 'Shift 1 • Pagi';
+              children: pageItems.map((t) {
+                final isLoadingThis = _loadingDetailId == t.id;
                 return Container(
                   margin: const EdgeInsets.only(bottom: 8),
                   padding: const EdgeInsets.symmetric(
                     horizontal: 14,
-                    vertical: 12,
+                    vertical: 11,
                   ),
                   decoration: BoxDecoration(
                     color: PosColors.surface,
@@ -197,8 +336,8 @@ class _HistoryModalState extends State<HistoryModal> {
                                 Text(
                                   t.id,
                                   style: PosTheme.monoStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w800,
                                   ),
                                 ),
                                 const SizedBox(width: 8),
@@ -208,29 +347,30 @@ class _HistoryModalState extends State<HistoryModal> {
                                     vertical: 2,
                                   ),
                                   decoration: BoxDecoration(
-                                    color: isShift1
-                                        ? const Color(0xFFE6F5EC)
-                                        : PosColors.amberSoft,
+                                    color: t.isCashPayment
+                                        ? PosColors.primarySoft
+                                        : const Color(0xFFE6F6FB),
                                     borderRadius: BorderRadius.circular(999),
                                   ),
                                   child: Text(
-                                    shiftShort,
+                                    t.paymentMethodName,
                                     style: TextStyle(
                                       fontSize: 10.5,
                                       fontWeight: FontWeight.w700,
-                                      color: isShift1
-                                          ? const Color(0xFF166534)
-                                          : PosColors.amber,
+                                      color: t.isCashPayment
+                                          ? PosColors.primary
+                                          : const Color(0xFF0369A1),
                                     ),
                                   ),
                                 ),
                               ],
                             ),
-                            const SizedBox(height: 4),
+                            const SizedBox(height: 3),
                             Text(
-                              '${formatTimeId(t.timestamp)} • Kasir: ${t.cashierName} • ${t.customerName} • ${t.items.length} item (${t.paymentMethod.label})',
+                              '${formatReceiptDate(t.timestamp)} • Kasir: ${t.cashierName} • ${t.customerName} • ${t.items.length} item',
+                              overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
-                                fontSize: 12.5,
+                                fontSize: 12,
                                 color: PosColors.textSecondary,
                               ),
                             ),
@@ -243,21 +383,63 @@ class _HistoryModalState extends State<HistoryModal> {
                         style: PosTheme.numStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w800,
+                          color: PosColors.primary,
                         ),
                       ),
                       const SizedBox(width: 10),
                       PosGhostBtn(
-                        label: 'Struk',
-                        onTap: () {
-                          Navigator.of(context).pop();
-                          widget.onViewReceipt(t);
-                        },
+                        label: isLoadingThis ? 'Memuat...' : 'Struk',
+                        onTap: isLoadingThis ? null : () => _openDetailReceipt(t),
                       ),
                     ],
                   ),
                 );
               }).toList(),
             ),
+
+          // Pagination Bar
+          if (filtered.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'Menampilkan ${start + 1}–${(start + pageItems.length).clamp(0, filtered.length)} dari ${filtered.length} transaksi',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: PosColors.textMuted,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _PageNavBtn(
+                      icon: Icons.chevron_left_rounded,
+                      enabled: safePage > 1,
+                      onTap: () => setState(() => _page = safePage - 1),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      child: Text(
+                        'Hal $safePage / $totalPages',
+                        style: PosTheme.numStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: PosColors.text,
+                        ),
+                      ),
+                    ),
+                    _PageNavBtn(
+                      icon: Icons.chevron_right_rounded,
+                      enabled: safePage < totalPages,
+                      onTap: () => setState(() => _page = safePage + 1),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ],
         ],
       ),
       footerActions: [
@@ -270,12 +452,12 @@ class _HistoryModalState extends State<HistoryModal> {
   }
 }
 
-class _ShiftTab extends StatelessWidget {
+class _DateFilterChip extends StatelessWidget {
   final String label;
   final bool active;
   final VoidCallback onTap;
 
-  const _ShiftTab({
+  const _DateFilterChip({
     required this.label,
     required this.active,
     required this.onTap,
@@ -283,22 +465,69 @@ class _ShiftTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(7),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 140),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-        decoration: BoxDecoration(
-          color: active ? PosColors.primary : Colors.transparent,
-          borderRadius: BorderRadius.circular(7),
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Container(
+          height: 36,
+          padding: const EdgeInsets.symmetric(horizontal: 11),
+          decoration: BoxDecoration(
+            color: active ? PosColors.primary : PosColors.surfaceSubtle,
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(
+              color: active ? PosColors.primary : PosColors.border,
+            ),
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: active ? Colors.white : PosColors.textSecondary,
+            ),
+          ),
         ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w700,
-            color: active ? Colors.white : PosColors.textSecondary,
+      ),
+    );
+  }
+}
+
+class _PageNavBtn extends StatelessWidget {
+  final IconData icon;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  const _PageNavBtn({
+    required this.icon,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: enabled ? onTap : null,
+        child: Container(
+          width: 30,
+          height: 30,
+          decoration: BoxDecoration(
+            color: enabled ? PosColors.surface : PosColors.surfaceSubtle,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: PosColors.border),
+          ),
+          alignment: Alignment.center,
+          child: Icon(
+            icon,
+            size: 18,
+            color: enabled
+                ? PosColors.text
+                : PosColors.textMuted.withValues(alpha: 0.4),
           ),
         ),
       ),
@@ -320,10 +549,10 @@ class _StatCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(11),
       decoration: BoxDecoration(
         color: PosColors.surfaceSubtle,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(11),
         border: Border.all(color: PosColors.border),
       ),
       child: Column(
@@ -332,17 +561,17 @@ class _StatCard extends StatelessWidget {
           Text(
             label,
             style: const TextStyle(
-              fontSize: 11.5,
+              fontSize: 11,
               fontWeight: FontWeight.w600,
               color: PosColors.textSecondary,
             ),
           ),
-          const SizedBox(height: 5),
+          const SizedBox(height: 4),
           Text(
             value,
             overflow: TextOverflow.ellipsis,
             style: PosTheme.numStyle(
-              fontSize: 15,
+              fontSize: 14.5,
               fontWeight: FontWeight.w800,
               color: accent ?? PosColors.text,
             ),

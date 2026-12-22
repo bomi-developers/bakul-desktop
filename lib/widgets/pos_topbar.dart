@@ -4,21 +4,28 @@ import '../models/pos_models.dart';
 import '../state/pos_controller.dart';
 import '../theme/pos_theme.dart';
 import '../utils/formatters.dart';
+import 'connection_status_pill.dart';
 
 class PosTopBar extends StatefulWidget {
   final PosController controller;
+  final VoidCallback onOpenKiosPicker;
+  final VoidCallback onOpenAccount;
+  final VoidCallback onOpenConnectionStatus;
   final VoidCallback onOpenScanner;
   final VoidCallback onOpenHeldOrders;
   final VoidCallback onOpenHistory;
-  final VoidCallback onOpenAddProduct;
+  final VoidCallback? onOpenAddProduct;
 
   const PosTopBar({
     super.key,
     required this.controller,
+    required this.onOpenKiosPicker,
+    required this.onOpenAccount,
+    required this.onOpenConnectionStatus,
     required this.onOpenScanner,
     required this.onOpenHeldOrders,
     required this.onOpenHistory,
-    required this.onOpenAddProduct,
+    this.onOpenAddProduct,
   });
 
   @override
@@ -68,8 +75,9 @@ class _PosTopBarState extends State<PosTopBar>
   @override
   Widget build(BuildContext context) {
     final ctrl = widget.controller;
-    final shift = ctrl.activeShift;
     final heldCount = ctrl.heldOrders.length;
+    final kios = ctrl.activeKios;
+    final isAdmin = ctrl.isAdmin;
 
     return Container(
       height: 54,
@@ -80,16 +88,16 @@ class _PosTopBarState extends State<PosTopBar>
           final w = constraints.maxWidth;
           final page = ctrl.currentPage;
           final isPos = page == AppPage.pos;
-          final showClock = w >= 1060;
-          final compact = w < 960;
+          final showClock = w >= (!isPos || isAdmin ? 1480 : 1280);
+          final compact = w < 1020;
 
           final pageTitle = switch (page) {
             AppPage.pos => '',
-            AppPage.products => 'Data Produk',
-            AppPage.stock => 'Data Stok Toko',
+            AppPage.products => 'Data Produk Kios',
+            AppPage.stock => 'Stok Kios',
             AppPage.warehouseRequests => 'Permintaan Barang Gudang',
             AppPage.warehouseStock => 'Stok Gudang Pusat',
-            AppPage.dailyReport => 'Laporan Transaksi Harian',
+            AppPage.dailyReport => 'Laporan Kasir Harian',
           };
 
           return Row(
@@ -104,18 +112,18 @@ class _PosTopBarState extends State<PosTopBar>
                   filterQuality: FilterQuality.medium,
                 ),
               ),
-              const SizedBox(width: 14),
+              const SizedBox(width: 12),
               Container(
                 width: 1,
                 height: 22,
                 color: PosColors.borderStrong,
               ),
-              const SizedBox(width: 14),
+              const SizedBox(width: 12),
 
-              // Contextual Page Title (only on non-POS management pages)
+              // Contextual Page Title (only on non-POS pages)
               if (pageTitle.isNotEmpty) ...[
                 ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 230),
+                  constraints: const BoxConstraints(maxWidth: 195),
                   child: Text(
                     pageTitle,
                     overflow: TextOverflow.ellipsis,
@@ -126,95 +134,159 @@ class _PosTopBarState extends State<PosTopBar>
                     ),
                   ),
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: 10),
                 Container(
                   width: 1,
                   height: 20,
                   color: PosColors.borderStrong,
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: 10),
               ],
 
-              // Compact Cashier & Shift Pill
+              // Active Kios Selector Pill + Account Pill
               Expanded(
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Tooltip(
-                    message: 'Klik untuk simulasi ganti Shift 1 / Shift 2',
-                    child: InkWell(
-                      onTap: ctrl.toggleShift,
-                      borderRadius: BorderRadius.circular(999),
-                      child: Container(
-                        height: 34,
-                        padding: const EdgeInsets.fromLTRB(5, 0, 10, 0),
-                        decoration: BoxDecoration(
-                          color: PosColors.surface,
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(color: PosColors.border),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              width: 24,
-                              height: 24,
-                              decoration: const BoxDecoration(
-                                color: PosColors.primary,
-                                shape: BoxShape.circle,
-                              ),
-                              alignment: Alignment.center,
-                              child: Text(
-                                getInitials(ctrl.cashierName),
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w800,
+                child: Row(
+                  children: [
+                    // Kios Picker Pill
+                    Flexible(
+                      child: Tooltip(
+                        message: 'Klik untuk mengganti Kios Aktif',
+                        child: MouseRegion(
+                          cursor: SystemMouseCursors.click,
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: widget.onOpenKiosPicker,
+                            child: Container(
+                              key: const ValueKey('btn_topbar_kios'),
+                              height: 34,
+                              padding: const EdgeInsets.fromLTRB(9, 0, 8, 0),
+                              decoration: BoxDecoration(
+                                color: PosColors.primarySoft,
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: PosColors.primaryBorder,
                                 ),
                               ),
-                            ),
-                            const SizedBox(width: 7),
-                            Flexible(
-                              child: Text(
-                                ctrl.cashierName,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: PosColors.text,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 7),
-                            Flexible(
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 7,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: shift.isShift1
-                                      ? const Color(0xFFE6F5EC)
-                                      : PosColors.amberSoft,
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
-                                child: Text(
-                                  shift.shortLabel,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: shift.isShift1
-                                        ? const Color(0xFF166534)
-                                        : PosColors.amber,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    Icons.storefront_rounded,
+                                    size: 15,
+                                    color: PosColors.primary,
                                   ),
-                                ),
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    child: Text(
+                                      kios?.name ?? 'Pilih Kios',
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w800,
+                                        color: PosColors.primaryDark,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 3),
+                                  const Icon(
+                                    Icons.keyboard_arrow_down_rounded,
+                                    size: 16,
+                                    color: PosColors.primary,
+                                  ),
+                                ],
                               ),
                             ),
-                          ],
+                          ),
                         ),
                       ),
                     ),
-                  ),
+                    const SizedBox(width: 8),
+
+                    // Account Pill (replaces old Shift 1/2 toggle)
+                    Flexible(
+                      child: Tooltip(
+                        message: 'Menu Akun Saya (Info Pegawai, Ganti Password, Logout)',
+                        child: MouseRegion(
+                          cursor: SystemMouseCursors.click,
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: widget.onOpenAccount,
+                            child: Container(
+                              key: const ValueKey('btn_topbar_account'),
+                              height: 34,
+                              padding: const EdgeInsets.fromLTRB(5, 0, 10, 0),
+                              decoration: BoxDecoration(
+                                color: PosColors.surface,
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(color: PosColors.border),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(
+                                    width: 24,
+                                    height: 24,
+                                    decoration: const BoxDecoration(
+                                      color: PosColors.primary,
+                                      shape: BoxShape.circle,
+                                    ),
+                                    alignment: Alignment.center,
+                                    child: Text(
+                                      getInitials(ctrl.cashierName),
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 7),
+                                  Flexible(
+                                    child: Text(
+                                      ctrl.cashierName,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: PosColors.text,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 7,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: isAdmin
+                                            ? const Color(0xFFEBF0FF)
+                                            : const Color(0xFFE6F5EC),
+                                        borderRadius:
+                                            BorderRadius.circular(999),
+                                      ),
+                                      child: Text(
+                                        ctrl.currentRole.label,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: isAdmin
+                                              ? const Color(0xFF1D4ED8)
+                                              : const Color(0xFF166534),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
 
@@ -224,6 +296,13 @@ class _PosTopBarState extends State<PosTopBar>
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  ConnectionStatusPill(
+                    status: ctrl.connectionStatus,
+                    compact: compact,
+                    onTap: widget.onOpenConnectionStatus,
+                  ),
+                  const SizedBox(width: 7),
+
                   if (isPos) ...[
                     _ScannerChip(
                       flashState: ctrl.scannerFlash,
@@ -246,15 +325,12 @@ class _PosTopBarState extends State<PosTopBar>
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Container(
-                            width: 7,
-                            height: 7,
-                            decoration: const BoxDecoration(
-                              color: PosColors.greenDot,
-                              shape: BoxShape.circle,
-                            ),
+                          const Icon(
+                            Icons.schedule_rounded,
+                            size: 13,
+                            color: PosColors.textMuted,
                           ),
-                          const SizedBox(width: 7),
+                          const SizedBox(width: 5),
                           Text(
                             formatClockChip(_now),
                             style: PosTheme.numStyle(
@@ -281,22 +357,24 @@ class _PosTopBarState extends State<PosTopBar>
                     _TopbarActionButton(
                       icon: Icons.history_rounded,
                       label: compact ? null : 'Riwayat',
-                      tooltip: 'Riwayat & ringkasan penjualan hari ini',
+                      tooltip: 'Riwayat & pencarian transaksi',
                       onTap: widget.onOpenHistory,
                     ),
-                    const SizedBox(width: 7),
-                    _TopbarActionButton(
-                      icon: Icons.add_rounded,
-                      label: compact ? null : 'Produk Baru',
-                      tooltip: 'Tambah produk baru',
-                      isSecondaryPrimary: true,
-                      onTap: widget.onOpenAddProduct,
-                    ),
+                    if (isAdmin && widget.onOpenAddProduct != null) ...[
+                      const SizedBox(width: 7),
+                      _TopbarActionButton(
+                        icon: Icons.add_rounded,
+                        label: compact ? null : 'Produk Baru',
+                        tooltip: 'Tambah master produk baru (Admin)',
+                        isSecondaryPrimary: true,
+                        onTap: widget.onOpenAddProduct!,
+                      ),
+                    ],
                   ] else ...[
                     _TopbarActionButton(
                       icon: Icons.history_rounded,
                       label: compact ? null : 'Riwayat',
-                      tooltip: 'Riwayat & ringkasan penjualan hari ini',
+                      tooltip: 'Riwayat & pencarian transaksi',
                       onTap: widget.onOpenHistory,
                     ),
                     const SizedBox(width: 7),

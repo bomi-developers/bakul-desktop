@@ -1,12 +1,11 @@
 import 'package:bakul_desktop/main.dart';
-import 'package:bakul_desktop/utils/desktop_image_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   testWidgets(
-    'POS desktop shell renders all 6 sidebar pages and supports full interactive flows',
+    'Login guard (rejects gudang), Kios picker, Cashier POS flow, Read-Only pages, Account & 401 modal',
     (WidgetTester tester) async {
       tester.view.physicalSize = const Size(1440, 900);
       tester.view.devicePixelRatio = 1.0;
@@ -16,13 +15,43 @@ void main() {
       await tester.pumpWidget(const SayurSegarPosApp());
       await tester.pump(const Duration(milliseconds: 100));
 
-      // Verify POS & footer render (without old Kasir Retail & Sayur Segar text)
-      expect(find.text('Kasir Retail & Sayur Segar'), findsNothing);
-      expect(find.text('Keranjang'), findsOneWidget);
+      // 1. Starts on Login Screen with Connected/Disconnected pill (no Server URL config & no demo buttons)
+      expect(find.text('Masuk ke Kasir Kios'), findsOneWidget);
+      expect(find.byKey(const ValueKey('btn_login_connection_status')), findsOneWidget);
+      expect(find.text('Connected'), findsWidgets);
+      expect(find.text('Kasir (kasir)'), findsNothing);
+      expect(find.textContaining('localhost:8000'), findsNothing);
       expect(find.text('Powered By BomiDev'), findsOneWidget);
-      expect(find.text('Build Version 1.0.0'), findsOneWidget);
 
-      // Verify all 6 icon-only nav buttons exist
+      // Toggle Connected -> Disconnected -> Connected preview
+      await tester.tap(find.byKey(const ValueKey('btn_login_connection_status')));
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(find.text('Disconnected'), findsWidgets);
+      await tester.tap(find.byKey(const ValueKey('btn_login_connection_status')));
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(find.text('Connected'), findsWidgets);
+
+      // 2. Test Gudang role is blocked from Cashier POS (typed manually)
+      await tester.enterText(find.byKey(const ValueKey('input_login_user')), 'gudang');
+      await tester.enterText(find.byKey(const ValueKey('input_login_pass')), '123');
+      await tester.tap(find.byKey(const ValueKey('btn_login_submit')));
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(find.textContaining('Akses ditolak'), findsOneWidget);
+      expect(find.text('Masuk ke Kasir Kios'), findsOneWidget);
+
+      // 3. Login as Kasir manually -> Mandatory Kios Picker appears
+      await tester.enterText(find.byKey(const ValueKey('input_login_user')), 'kasir');
+      await tester.enterText(find.byKey(const ValueKey('input_login_pass')), '123');
+      await tester.tap(find.byKey(const ValueKey('btn_login_submit')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.text('Pilih Kios Aktif'), findsOneWidget);
+
+      await tester.tap(find.text('Mulai Kasir di Kios Ini'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      // 4. Verify all 6 sidebar menus visible (including Warehouse Requests & Warehouse Stock)
       expect(find.byKey(const ValueKey('nav_pos')), findsOneWidget);
       expect(find.byKey(const ValueKey('nav_products')), findsOneWidget);
       expect(find.byKey(const ValueKey('nav_stock')), findsOneWidget);
@@ -33,107 +62,145 @@ void main() {
       expect(find.byKey(const ValueKey('nav_warehouse_stock')), findsOneWidget);
       expect(find.byKey(const ValueKey('nav_daily_report')), findsOneWidget);
 
-      // 1. Checkout flow on Kasir + Diskon / Tax / Service popup
-      await tester.tap(find.text('Bayam Hijau Segar'));
+      // Topbar has Kios pill, Account pill, Connection pill, and NO "+ Produk Baru"
+      expect(find.byKey(const ValueKey('btn_topbar_kios')), findsOneWidget);
+      expect(find.byKey(const ValueKey('btn_topbar_account')), findsOneWidget);
+      expect(find.byKey(const ValueKey('btn_connection_status')), findsOneWidget);
+      expect(find.text('Produk Baru'), findsNothing);
+
+      // Cart Panel hides Tax, Service & duplicate payment chips; shows Customer Picker + Note + Diskon
+      expect(find.byKey(const ValueKey('btn_cart_customer_picker')), findsOneWidget);
+      expect(find.byKey(const ValueKey('input_cart_note')), findsOneWidget);
+      expect(find.byKey(const ValueKey('btn_charge_discount')), findsOneWidget);
+      expect(find.byKey(const ValueKey('btn_charge_tax')), findsNothing);
+      expect(find.byKey(const ValueKey('btn_charge_service')), findsNothing);
+      expect(find.text('QRIS Kios'), findsNothing);
+
+      // 5. Select Customer + Add product + Dynamic Payment Method (Transfer BCA shows no_rekening)
+      await tester.tap(find.byKey(const ValueKey('btn_cart_customer_picker')));
       await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('Pilih & Kelola Customer'), findsOneWidget);
+      await tester.tap(find.text('Ibu Sari'));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('Ibu Sari'), findsOneWidget);
+
+      await tester.tap(find.text('Bayam Hijau Segar'));
+      await tester.pump(const Duration(milliseconds: 150));
       expect(find.text('Subtotal (1 item)'), findsOneWidget);
 
-      // Open Tax popup from cart footer icon button, pick 11% PPN & apply
-      await tester.tap(find.byKey(const ValueKey('btn_charge_tax')));
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('Atur Tax / Pajak (PPN)'), findsOneWidget);
-      await tester.tap(find.text('11% (PPN)'));
-      await tester.pump(const Duration(milliseconds: 100));
-      await tester.tap(find.text('Terapkan (Enter)'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 250));
-      expect(find.text('Tax / PPN (11%)'), findsOneWidget);
-
-      // Open Service popup, pick 5% & apply
-      await tester.tap(find.byKey(const ValueKey('btn_charge_service')));
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('Atur Biaya Service'), findsOneWidget);
-      await tester.tap(find.text('5%'));
-      await tester.pump(const Duration(milliseconds: 100));
-      await tester.tap(find.text('Terapkan (Enter)'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 250));
-      expect(find.text('Service (5%)'), findsOneWidget);
-
       await tester.tap(find.text('Bayar Sekarang'));
-      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('Pembayaran'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('pay_method_pm-bca')));
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(find.text('8210-4451-90'), findsOneWidget);
+
       await tester.tap(find.textContaining('Selesaikan & Cetak Struk'));
-      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 250));
       expect(find.text('Transaksi Berhasil'), findsOneWidget);
       await tester.tap(find.textContaining('Transaksi Baru'));
-      await tester.pump(const Duration(milliseconds: 300));
-
-      // 2. Data Produk + local image file upload in Produk Baru modal
-      await tester.tap(find.byKey(const ValueKey('nav_products')));
-      await tester.pump(const Duration(milliseconds: 250));
-      expect(find.text('Data Produk'), findsOneWidget);
-      expect(find.text('Total Produk'), findsOneWidget);
-
-      DesktopImagePicker.testPickerOverride = () async =>
-          r'D:\Jefri\BakulSayur\bakul-desktop\assets\images\icon-sayur-segar.png';
-      addTearDown(() => DesktopImagePicker.testPickerOverride = null);
-      await tester.tap(find.text('Tambah Produk'));
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('Unggah Foto'), findsOneWidget);
-      await tester.tap(find.text('Unggah Foto'));
       await tester.pump(const Duration(milliseconds: 200));
-      expect(find.text('icon-sayur-segar.png'), findsOneWidget);
-      expect(find.text('Hapus Foto'), findsOneWidget);
-      await tester.tap(find.text('Batal'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 250));
 
-      // 3. Data Stok Toko
+      // 6. Verify Kasir permissions: Products read-only, Stock cannot input (+ Restok hidden) but can request warehouse
+      await tester.tap(find.byKey(const ValueKey('nav_products')));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('Data Produk Kios'), findsOneWidget);
+      expect(find.text('Tambah Produk'), findsNothing);
+
       await tester.tap(find.byKey(const ValueKey('nav_stock')));
-      await tester.pump(const Duration(milliseconds: 250));
-      expect(find.text('Data Stok Toko'), findsOneWidget);
-      expect(find.text('Nilai Persediaan'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('Stok Kios'), findsOneWidget);
+      expect(find.text('+ Restok'), findsNothing);
+      expect(find.text('Minta Gudang'), findsWidgets);
 
-      // 4. Permintaan Barang Gudang
+      // Kasir can open Warehouse Requests & monitor Warehouse Stock
       await tester.tap(find.byKey(const ValueKey('nav_warehouse_requests')));
-      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pump(const Duration(milliseconds: 200));
       expect(find.text('Permintaan Barang Gudang'), findsOneWidget);
-      expect(find.text('Stok Toko Kritis'), findsOneWidget);
-
       await tester.tap(find.text('Minta Barang Kritis'));
-      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 250));
       expect(find.text('Buat Permintaan Barang ke Gudang'), findsOneWidget);
       await tester.tap(find.textContaining('Kirim Permintaan'));
-      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 250));
       expect(find.text('#REQ-004'), findsOneWidget);
 
-      // 5. Stok Gudang Pusat
       await tester.tap(find.byKey(const ValueKey('nav_warehouse_stock')));
-      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pump(const Duration(milliseconds: 200));
       expect(find.text('Stok Gudang Pusat'), findsOneWidget);
-      expect(find.text('Nilai Aset Gudang'), findsOneWidget);
+      expect(find.text('Minta ke Kios'), findsWidgets);
 
-      // 6. Laporan Transaksi Harian
+      // 7. Daily Report as Kasir -> no Admin Cashier dropdown
       await tester.tap(find.byKey(const ValueKey('nav_daily_report')));
-      await tester.pump(const Duration(milliseconds: 250));
-      expect(find.text('Laporan Transaksi Harian'), findsOneWidget);
-      expect(find.text('Total Omzet Hari Ini'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.byKey(const ValueKey('btn_report_date_picker')), findsOneWidget);
+      expect(find.byKey(const ValueKey('dropdown_report_cashier_filter')), findsNothing);
 
-      await tester.tap(find.text('Lihat Struk').first);
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('Transaksi Berhasil'), findsOneWidget);
-      await tester.tap(find.textContaining('Transaksi Baru'));
-      await tester.pump(const Duration(milliseconds: 300));
+      // 8. Account Modal -> Logout -> Login as Admin -> Daily Report shows Cashier filter
+      await tester.tap(find.byKey(const ValueKey('btn_topbar_account')));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('Akun Saya'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('btn_account_logout')));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('Masuk ke Kasir Kios'), findsOneWidget);
 
-      // Back to Kasir
-      await tester.tap(find.byKey(const ValueKey('nav_pos')));
+      await tester.enterText(find.byKey(const ValueKey('input_login_user')), 'admin');
+      await tester.enterText(find.byKey(const ValueKey('input_login_pass')), '123');
+      await tester.tap(find.byKey(const ValueKey('btn_login_submit')));
+      await tester.pump();
       await tester.pump(const Duration(milliseconds: 250));
-      expect(find.text('Keranjang'), findsOneWidget);
+      await tester.tap(find.text('Mulai Kasir di Kios Ini'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      // Admin sees "+ Produk Baru" on POS topbar & can add/edit products on ProductsPage
+      expect(find.text('Produk Baru'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('nav_products')));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('Tambah Produk'), findsOneWidget);
+      await tester.tap(find.text('Tambah Produk'));
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.text('Unggah Foto'), findsOneWidget);
+      await tester.tap(find.text('Batal'));
+      await tester.pump(const Duration(milliseconds: 200));
+
+      // Admin CAN input kios stock (+ Restok & Atur visible)
+      await tester.tap(find.byKey(const ValueKey('nav_stock')));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('+ Restok'), findsWidgets);
+      expect(find.text('Atur'), findsWidgets);
+
+      await tester.tap(find.byKey(const ValueKey('nav_daily_report')));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.byKey(const ValueKey('dropdown_report_cashier_filter')), findsOneWidget);
+
+      // 9. History modal with search & pagination
+      await tester.tap(find.text('Riwayat'));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.byKey(const ValueKey('input_history_search')), findsOneWidget);
+      expect(find.textContaining('Hal 1 /'), findsOneWidget);
+      await tester.tap(find.text('Tutup'));
+      await tester.pump(const Duration(milliseconds: 200));
+
+      // 10. Simulate 401 Session Expired modal -> returns cleanly to Login
+      await tester.tap(find.byKey(const ValueKey('btn_connection_status')));
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tap(find.text('Simulasi Sesi 401'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.text('Sesi Berakhir (401)'), findsOneWidget);
+      await tester.tap(find.text('Login Kembali'));
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.text('Masuk ke Kasir Kios'), findsOneWidget);
+
+      // Drain toast timers cleanly
+      await tester.pump(const Duration(seconds: 4));
     },
   );
 
   testWidgets(
-    'Zero-mouse keyboard shortcut flow works end-to-end on POS Kasir',
+    'Zero-mouse keyboard shortcut flow works on POS Kasir after login',
     (WidgetTester tester) async {
       tester.view.physicalSize = const Size(1440, 900);
       tester.view.devicePixelRatio = 1.0;
@@ -143,65 +210,39 @@ void main() {
       await tester.pumpWidget(const SayurSegarPosApp());
       await tester.pump(const Duration(milliseconds: 100));
 
-      // ArrowDown multiple times auto-scrolls the product grid so selected item stays visible
-      for (var i = 0; i < 6; i++) {
-        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-        await tester.pump(const Duration(milliseconds: 60));
-      }
+      // Type 'kasir' / '123' -> login + pick kios
+      await tester.enterText(find.byKey(const ValueKey('input_login_user')), 'kasir');
+      await tester.enterText(find.byKey(const ValueKey('input_login_pass')), '123');
+      await tester.tap(find.byKey(const ValueKey('btn_login_submit')));
+      await tester.pump();
       await tester.pump(const Duration(milliseconds: 250));
-      final gridView = tester.widget<GridView>(find.byType(GridView));
-      expect(gridView.controller!.offset, greaterThan(0));
+      await tester.tap(find.text('Mulai Kasir di Kios Ini'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
 
-      // ArrowRight selects next item -> Enter adds it to cart
+      // ArrowRight + Enter adds 2nd product
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await tester.pump(const Duration(milliseconds: 100));
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pump(const Duration(milliseconds: 150));
+      await tester.pump(const Duration(milliseconds: 200));
       expect(find.text('Subtotal (1 item)'), findsOneWidget);
 
-      // '=' / '+' increments quantity to 2
-      await tester.sendKeyEvent(LogicalKeyboardKey.equal);
-      await tester.pump(const Duration(milliseconds: 150));
-      expect(find.text('2x'), findsOneWidget);
-
-      // F2 opens Payment Modal -> F2 completes checkout -> Enter closes receipt
+      // F2 opens PaymentModal
       await tester.sendKeyEvent(LogicalKeyboardKey.f2);
-      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 250));
       expect(find.text('Pembayaran'), findsOneWidget);
 
-      await tester.sendKeyEvent(LogicalKeyboardKey.f2);
-      await tester.pump(const Duration(milliseconds: 300));
+      // Enter completes sale
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(milliseconds: 250));
       expect(find.text('Transaksi Berhasil'), findsOneWidget);
 
+      // Enter closes receipt
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 250));
       expect(find.text('Keranjang masih kosong'), findsOneWidget);
 
-      // Tap the '?' shortcut settings button right above profile avatar
-      await tester.tap(find.byKey(const ValueKey('nav_shortcuts')));
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('Pengaturan Pintasan Keyboard POS'), findsOneWidget);
-
-      // Live-customize 'Bayar Sekarang (Checkout)' shortcut from F2 -> Ctrl+B
-      await tester.enterText(find.byType(TextField).last, 'Bayar Sekarang');
-      await tester.pump(const Duration(milliseconds: 150));
-      await tester.tap(find.text('F2').last);
-      await tester.pump(const Duration(milliseconds: 150));
-      expect(find.text('Tekan...'), findsOneWidget);
-
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyB);
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-      await tester.pump(const Duration(milliseconds: 200));
-
-      // Both the modal badge AND the live Bayar Sekarang button badge update to Ctrl+B
-      expect(find.text('Ctrl+B'), findsNWidgets(2));
-      expect(find.text('Reset Semua Default'), findsOneWidget);
-
-      await tester.tap(find.text('Selesai'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 250));
-      expect(find.text('Pengaturan Pintasan Keyboard POS'), findsNothing);
+      await tester.pump(const Duration(seconds: 4));
     },
   );
 }

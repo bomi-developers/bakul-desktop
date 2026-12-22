@@ -47,182 +47,181 @@ class ReceiptModal extends StatelessWidget {
       child: Focus(
         autofocus: true,
         child: PosModalShell(
-      maxWidth: 420,
-      bodyBackground: PosColors.receiptBackdrop,
-      titleWidget: const PosModalTitle(
-        title: 'Transaksi Berhasil',
-        subtitle: 'Struk siap dicetak atau mulai transaksi baru',
-      ),
-      body: Center(
-        child: Container(
-          width: 332,
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 20),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(6),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x14000000),
-                blurRadius: 20,
-                offset: Offset(0, 6),
-              ),
-            ],
+          maxWidth: 420,
+          bodyBackground: PosColors.receiptBackdrop,
+          titleWidget: const PosModalTitle(
+            title: 'Transaksi Berhasil',
+            subtitle: 'Struk siap dicetak atau mulai transaksi baru',
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // Store Header
-              Center(
-                child: Image.asset(
-                  'assets/images/logo-sayur-segar.png',
-                  height: 46,
-                  fit: BoxFit.contain,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Retail Sembako & Sayur Segar',
-                textAlign: TextAlign.center,
-                style: mono,
-              ),
-              Text(
-                'Jl. Pasar Baru No. 18 • Telp 0812-3456-7890',
-                textAlign: TextAlign.center,
-                style: monoSub,
-              ),
-
-              const _DashedReceiptDivider(),
-
-              _ReceiptRow(label: 'No', value: trx.id, style: mono),
-              _ReceiptRow(
-                label: 'Tgl',
-                value: formatReceiptDate(trx.timestamp),
-                style: mono,
-              ),
-              _ReceiptRow(label: 'Kasir', value: trx.cashierName, style: mono),
-              _ReceiptRow(label: 'Shift', value: trx.shiftLabel, style: mono),
-              _ReceiptRow(
-                label: 'Pelanggan',
-                value: trx.customerName,
-                style: mono,
-              ),
-
-              const _DashedReceiptDivider(),
-
-              // Items
-              ...trx.items.map((item) {
-                final qtyDesc = item.isWeighted
-                    ? '${formatCleanDecimal(item.qty)} kg x ${formatRupiah(item.price)}'
-                    : '${item.qty.round()} ${item.unit} x ${formatRupiah(item.price)}';
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(item.name, style: monoBold),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(qtyDesc, style: monoSub),
-                          Text(formatRupiah(item.subtotal), style: monoSub),
-                        ],
-                      ),
-                    ],
+          body: Center(
+            child: Container(
+              width: 332,
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 20),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(6),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x14000000),
+                    blurRadius: 20,
+                    offset: Offset(0, 6),
                   ),
-                );
-              }),
-
-              const _DashedReceiptDivider(),
-
-              _ReceiptRow(
-                label: 'Subtotal',
-                value: formatRupiah(trx.subtotal),
-                style: mono,
+                ],
               ),
-              if (trx.discountAmount > 0)
-                _ReceiptRow(
-                  label: 'Diskon',
-                  value: '-${formatRupiah(trx.discountAmount)}',
-                  style: mono,
-                ),
-              if (trx.serviceAmount > 0)
-                _ReceiptRow(
-                  label: 'Service',
-                  value: '+${formatRupiah(trx.serviceAmount)}',
-                  style: mono,
-                ),
-              if (trx.taxAmount > 0)
-                _ReceiptRow(
-                  label: 'Tax / PPN',
-                  value: '+${formatRupiah(trx.taxAmount)}',
-                  style: mono,
-                ),
-              const SizedBox(height: 2),
-              _ReceiptRow(
-                label: 'TOTAL',
-                value: formatRupiah(trx.total),
-                style: PosTheme.monoStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w800,
-                  color: const Color(0xFF111111),
-                ),
-              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // Store Header
+                  Center(
+                    child: Image.asset(
+                      'assets/images/logo-sayur-segar.png',
+                      height: 46,
+                      fit: BoxFit.contain,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    trx.kiosName,
+                    textAlign: TextAlign.center,
+                    style: monoBold,
+                  ),
+                  Text(
+                    'Retail Sembako & Sayur Segar',
+                    textAlign: TextAlign.center,
+                    style: monoSub,
+                  ),
 
-              const _DashedReceiptDivider(),
+                  const _DashedReceiptDivider(),
 
-              if (trx.paymentMethod == PaymentMethod.tunai) ...[
-                _ReceiptRow(
-                  label: 'Tunai',
-                  value: formatRupiah(trx.paidAmount),
-                  style: mono,
-                ),
-                _ReceiptRow(
-                  label: 'Kembalian',
-                  value: formatRupiah(trx.changeAmount),
-                  style: mono,
-                ),
-              ] else ...[
-                _ReceiptRow(
-                  label: 'Metode',
-                  value: trx.paymentMethod.label,
-                  style: mono,
-                ),
-                if (trx.reference.isNotEmpty)
+                  _ReceiptRow(label: 'Invoice', value: trx.id, style: mono),
                   _ReceiptRow(
-                    label: 'Ref',
-                    value: trx.reference,
+                    label: 'Tgl',
+                    value: formatReceiptDate(trx.timestamp),
                     style: mono,
                   ),
-              ],
+                  _ReceiptRow(
+                    label: 'Kasir',
+                    value: trx.cashierName,
+                    style: mono,
+                  ),
+                  _ReceiptRow(
+                    label: 'Pelanggan',
+                    value: trx.customerName,
+                    style: mono,
+                  ),
+                  if (trx.note.isNotEmpty)
+                    _ReceiptRow(label: 'Catatan', value: trx.note, style: mono),
 
-              const _DashedReceiptDivider(),
+                  const _DashedReceiptDivider(),
 
-              Text(
-                'Terima kasih sudah berbelanja!',
-                textAlign: TextAlign.center,
-                style: mono,
+                  // Items
+                  ...trx.items.map((item) {
+                    final qtyDesc = item.isWeighted
+                        ? '${formatCleanDecimal(item.qty)} kg x ${formatRupiah(item.price)}'
+                        : '${item.qty.round()} ${item.unit} x ${formatRupiah(item.price)}';
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(item.name, style: monoBold),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(qtyDesc, style: monoSub),
+                              Text(formatRupiah(item.subtotal), style: monoSub),
+                            ],
+                          ),
+                        ],
+                      ),
+                    );
+                  }),
+
+                  const _DashedReceiptDivider(),
+
+                  _ReceiptRow(
+                    label: 'Subtotal',
+                    value: formatRupiah(trx.subtotal),
+                    style: mono,
+                  ),
+                  if (trx.discountAmount > 0)
+                    _ReceiptRow(
+                      label: 'Diskon',
+                      value: '-${formatRupiah(trx.discountAmount)}',
+                      style: mono,
+                    ),
+                  const SizedBox(height: 2),
+                  _ReceiptRow(
+                    label: 'TOTAL',
+                    value: formatRupiah(trx.total),
+                    style: PosTheme.monoStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                      color: const Color(0xFF111111),
+                    ),
+                  ),
+
+                  const _DashedReceiptDivider(),
+
+                  if (trx.isCashPayment) ...[
+                    _ReceiptRow(
+                      label: trx.paymentMethodName,
+                      value: formatRupiah(trx.paidAmount),
+                      style: mono,
+                    ),
+                    _ReceiptRow(
+                      label: 'Kembalian',
+                      value: formatRupiah(trx.changeAmount),
+                      style: mono,
+                    ),
+                  ] else ...[
+                    _ReceiptRow(
+                      label: 'Metode',
+                      value: trx.paymentMethodName,
+                      style: mono,
+                    ),
+                    if (trx.paymentAccountNumber.isNotEmpty)
+                      _ReceiptRow(
+                        label: 'No. Rek',
+                        value: trx.paymentAccountNumber,
+                        style: monoSub,
+                      ),
+                    if (trx.reference.isNotEmpty)
+                      _ReceiptRow(
+                        label: 'Ref',
+                        value: trx.reference,
+                        style: mono,
+                      ),
+                  ],
+
+                  const _DashedReceiptDivider(),
+
+                  Text(
+                    'Terima kasih sudah berbelanja!',
+                    textAlign: TextAlign.center,
+                    style: mono,
+                  ),
+                  Text(
+                    'Sayur segar setiap hari',
+                    textAlign: TextAlign.center,
+                    style: monoSub,
+                  ),
+                ],
               ),
-              Text(
-                'Sayur segar setiap hari',
-                textAlign: TextAlign.center,
-                style: monoSub,
-              ),
-            ],
+            ),
           ),
+          footerActions: [
+            PosSecondaryBtn(
+              label: 'Cetak Struk (P)',
+              icon: Icons.print_outlined,
+              onTap: onSimulatePrint,
+            ),
+            PosPrimaryBtn(
+              label: 'Transaksi Baru (Enter)',
+              onTap: () => Navigator.of(context).pop(),
+            ),
+          ],
         ),
-      ),
-      footerActions: [
-        PosSecondaryBtn(
-          label: 'Cetak Struk (P)',
-          icon: Icons.print_outlined,
-          onTap: onSimulatePrint,
-        ),
-        PosPrimaryBtn(
-          label: 'Transaksi Baru (Enter)',
-          onTap: () => Navigator.of(context).pop(),
-        ),
-      ],
-      ),
       ),
     );
   }

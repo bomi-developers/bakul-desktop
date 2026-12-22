@@ -10,7 +10,7 @@ class ProductCard extends StatefulWidget {
   final bool isKeyboardSelected;
   final VoidCallback onTap;
   final VoidCallback? onOpenWeight;
-  final VoidCallback onEdit;
+  final VoidCallback? onEdit;
 
   const ProductCard({
     super.key,
@@ -19,7 +19,7 @@ class ProductCard extends StatefulWidget {
     this.isKeyboardSelected = false,
     required this.onTap,
     this.onOpenWeight,
-    required this.onEdit,
+    this.onEdit,
   });
 
   @override
@@ -39,8 +39,8 @@ class _ProductCardState extends State<ProductCard> {
   Widget build(BuildContext context) {
     final p = widget.product;
     final inCart = widget.cartItem != null;
+    final isEmptyStock = p.stock <= 0;
 
-    // Build static inner card content once so hover never rebuilds child widgets
     final cardContent = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -59,57 +59,77 @@ class _ProductCardState extends State<ProductCard> {
             ),
             const SizedBox(width: 6),
             Flexible(
-              child: p.isWeighted
+              child: isEmptyStock
                   ? Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 8,
                         vertical: 3.5,
                       ),
                       decoration: BoxDecoration(
-                        color: PosColors.amberSoft,
+                        color: PosColors.dangerSoft,
                         borderRadius: BorderRadius.circular(999),
-                        border: Border.all(color: PosColors.amberBorder),
+                        border: Border.all(color: PosColors.dangerBorder),
                       ),
-                      child: const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.scale_rounded,
-                            size: 11.5,
-                            color: PosColors.amber,
-                          ),
-                          SizedBox(width: 4),
-                          Text(
-                            'Timbang',
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w700,
-                              color: PosColors.amber,
-                            ),
-                          ),
-                        ],
-                      ),
-                    )
-                  : Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3.5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: PosColors.surfaceSubtle,
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(color: PosColors.border),
-                      ),
-                      child: Text(
-                        'Per ${p.unit}',
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                      child: const Text(
+                        'Habis',
+                        style: TextStyle(
                           fontSize: 10.5,
                           fontWeight: FontWeight.w700,
-                          color: PosColors.textMuted,
+                          color: PosColors.danger,
                         ),
                       ),
-                    ),
+                    )
+                  : (p.isWeighted
+                      ? Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3.5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: PosColors.amberSoft,
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(color: PosColors.amberBorder),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.scale_rounded,
+                                size: 11.5,
+                                color: PosColors.amber,
+                              ),
+                              SizedBox(width: 4),
+                              Text(
+                                'Timbang',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: PosColors.amber,
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      : Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3.5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: PosColors.surfaceSubtle,
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(color: PosColors.border),
+                          ),
+                          child: Text(
+                            'Per ${p.unit}',
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: PosColors.textMuted,
+                            ),
+                          ),
+                        )),
             ),
           ],
         ),
@@ -130,35 +150,41 @@ class _ProductCardState extends State<ProductCard> {
           ),
         ),
 
-        // Barcode / SKU + quick mini action buttons
+        // Barcode / Stock + quick scale button (Edit button hidden in read-only cashier mode)
         Row(
           children: [
             Expanded(
               child: Text(
-                p.barcode.isNotEmpty ? p.barcode : p.sku,
+                'Stok: ${formatCleanDecimal(p.stock)} ${p.unit}',
                 overflow: TextOverflow.ellipsis,
                 style: PosTheme.monoStyle(
                   fontSize: 10.5,
-                  fontWeight: FontWeight.w500,
-                  color: PosColors.textMuted,
+                  fontWeight: FontWeight.w600,
+                  color: p.stockStatus == StockStatus.empty
+                      ? PosColors.danger
+                      : (p.stockStatus == StockStatus.low
+                          ? PosColors.amber
+                          : PosColors.textMuted),
                 ),
               ),
             ),
-            const SizedBox(width: 4),
             if (p.isWeighted && widget.onOpenWeight != null) ...[
+              const SizedBox(width: 4),
               _CardMiniButton(
                 icon: Icons.scale_rounded,
                 tooltip: 'Atur berat / beli nominal Rp',
                 isAmber: true,
                 onTap: widget.onOpenWeight!,
               ),
-              const SizedBox(width: 4),
             ],
-            _CardMiniButton(
-              icon: Icons.edit_rounded,
-              tooltip: 'Edit produk, harga, foto, atau barcode',
-              onTap: widget.onEdit,
-            ),
+            if (widget.onEdit != null) ...[
+              const SizedBox(width: 4),
+              _CardMiniButton(
+                icon: Icons.edit_rounded,
+                tooltip: 'Edit produk, harga, atau foto (Admin)',
+                onTap: widget.onEdit!,
+              ),
+            ],
           ],
         ),
 

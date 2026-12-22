@@ -8,12 +8,12 @@ class DesktopNavRail extends StatelessWidget {
   final int lowStockCount;
   final int activeRequestCount;
   final String cashierName;
-  final ShiftInfo activeShift;
+  final UserRole currentRole;
   final String shortcutsKeyLabel;
   final ValueChanged<AppPage> onSelectPage;
   final VoidCallback onOpenScanner;
   final VoidCallback onOpenShortcuts;
-  final VoidCallback onToggleShift;
+  final VoidCallback onOpenAccount;
 
   const DesktopNavRail({
     super.key,
@@ -21,12 +21,12 @@ class DesktopNavRail extends StatelessWidget {
     required this.lowStockCount,
     required this.activeRequestCount,
     required this.cashierName,
-    required this.activeShift,
+    required this.currentRole,
     required this.shortcutsKeyLabel,
     required this.onSelectPage,
     required this.onOpenScanner,
     required this.onOpenShortcuts,
-    required this.onToggleShift,
+    required this.onOpenAccount,
   });
 
   @override
@@ -37,12 +37,12 @@ class DesktopNavRail extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Column(
         children: [
-          // Group 1: Operasional Kasir & Toko
+          // Group 1: Operasional Kasir & Kios
           _IconNavButton(
             key: const ValueKey('nav_pos'),
             icon: Icons.point_of_sale_outlined,
             activeIcon: Icons.point_of_sale_rounded,
-            tooltip: 'Kasir (Ctrl+1)',
+            tooltip: 'Kasir Kios (Ctrl+1)',
             active: currentPage == AppPage.pos,
             onTap: () => onSelectPage(AppPage.pos),
           ),
@@ -51,7 +51,7 @@ class DesktopNavRail extends StatelessWidget {
             key: const ValueKey('nav_products'),
             icon: Icons.inventory_2_outlined,
             activeIcon: Icons.inventory_2_rounded,
-            tooltip: 'Data Produk (Ctrl+2)',
+            tooltip: 'Cek Harga & Produk Kios (Ctrl+2)',
             active: currentPage == AppPage.products,
             onTap: () => onSelectPage(AppPage.products),
           ),
@@ -60,7 +60,9 @@ class DesktopNavRail extends StatelessWidget {
             key: const ValueKey('nav_stock'),
             icon: Icons.storefront_outlined,
             activeIcon: Icons.storefront_rounded,
-            tooltip: 'Data Stok Toko (Ctrl+3)',
+            tooltip: currentRole.isAdmin
+                ? 'Kelola & Input Stok Kios (Ctrl+3)'
+                : 'Cek Stok Kios (Ctrl+3)',
             badgeCount: lowStockCount,
             badgeColor: PosColors.amber,
             active: currentPage == AppPage.stock,
@@ -75,7 +77,7 @@ class DesktopNavRail extends StatelessWidget {
           ),
           const SizedBox(height: 10),
 
-          // Group 2: Gudang & Laporan Harian
+          // Group 2: Permintaan Gudang, Pantau Stok Gudang & Laporan Harian
           _IconNavButton(
             key: const ValueKey('nav_warehouse_requests'),
             icon: Icons.local_shipping_outlined,
@@ -91,7 +93,7 @@ class DesktopNavRail extends StatelessWidget {
             key: const ValueKey('nav_warehouse_stock'),
             icon: Icons.warehouse_outlined,
             activeIcon: Icons.warehouse_rounded,
-            tooltip: 'Stok Gudang Pusat (Ctrl+5)',
+            tooltip: 'Pantau Stok Gudang Pusat (Ctrl+5)',
             active: currentPage == AppPage.warehouseStock,
             onTap: () => onSelectPage(AppPage.warehouseStock),
           ),
@@ -100,7 +102,7 @@ class DesktopNavRail extends StatelessWidget {
             key: const ValueKey('nav_daily_report'),
             icon: Icons.analytics_outlined,
             activeIcon: Icons.analytics_rounded,
-            tooltip: 'Laporan Transaksi Harian (Ctrl+6)',
+            tooltip: 'Laporan Kasir Harian (Ctrl+6)',
             active: currentPage == AppPage.dailyReport,
             onTap: () => onSelectPage(AppPage.dailyReport),
           ),
@@ -138,11 +140,11 @@ class DesktopNavRail extends StatelessWidget {
 
           const SizedBox(height: 8),
 
-          // Bottom Cashier Profile Avatar
+          // Bottom Profile Avatar -> Opens Menu Akun Saya
           _ProfileAvatarButton(
             cashierName: cashierName,
-            activeShift: activeShift,
-            onTap: onToggleShift,
+            role: currentRole,
+            onTap: onOpenAccount,
           ),
         ],
       ),
@@ -204,7 +206,6 @@ class _IconNavButtonState extends State<_IconNavButton> {
       child: Stack(
         alignment: Alignment.center,
         children: [
-          // Left active indicator bar (Windows 11 / WhatsApp Desktop style)
           Positioned(
             left: 3,
             child: IgnorePointer(
@@ -220,7 +221,6 @@ class _IconNavButtonState extends State<_IconNavButton> {
             ),
           ),
 
-          // Exact 42x42 hit target with MouseRegion + Tooltip (no gap flicker)
           Tooltip(
             message: widget.tooltip,
             preferBelow: widget.preferTooltipBelow,
@@ -271,7 +271,6 @@ class _IconNavButtonState extends State<_IconNavButton> {
             ),
           ),
 
-          // Non-blocking Corner Alert Badge (never steals hover from button)
           if (widget.badgeCount > 0)
             Positioned(
               top: 2,
@@ -309,12 +308,12 @@ class _IconNavButtonState extends State<_IconNavButton> {
 
 class _ProfileAvatarButton extends StatefulWidget {
   final String cashierName;
-  final ShiftInfo activeShift;
+  final UserRole role;
   final VoidCallback onTap;
 
   const _ProfileAvatarButton({
     required this.cashierName,
-    required this.activeShift,
+    required this.role,
     required this.onTap,
   });
 
@@ -335,7 +334,7 @@ class _ProfileAvatarButtonState extends State<_ProfileAvatarButton> {
   Widget build(BuildContext context) {
     return Tooltip(
       message:
-          'Kasir: ${widget.cashierName} (${widget.activeShift.shortLabel})\nKlik untuk ganti Shift',
+          '${widget.cashierName} (${widget.role.label})\nKlik untuk buka Menu Akun Saya',
       preferBelow: false,
       verticalOffset: 24,
       waitDuration: const Duration(milliseconds: 350),
@@ -346,20 +345,24 @@ class _ProfileAvatarButtonState extends State<_ProfileAvatarButton> {
         onExit: (_) => _hovered.value = false,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: widget.onTap,
+          onTap: () {
+            _hovered.value = false;
+            widget.onTap();
+          },
           child: ValueListenableBuilder<bool>(
             valueListenable: _hovered,
             builder: (_, isHovered, _) {
               return Container(
+                key: const ValueKey('nav_account_avatar'),
                 width: 38,
                 height: 38,
                 decoration: BoxDecoration(
                   color: isHovered ? PosColors.primaryHover : PosColors.primary,
                   shape: BoxShape.circle,
                   border: Border.all(
-                    color: widget.activeShift.isShift1
-                        ? PosColors.emeraldLive
-                        : PosColors.amber,
+                    color: widget.role == UserRole.admin
+                        ? const Color(0xFF3B82F6)
+                        : PosColors.emeraldLive,
                     width: 2,
                   ),
                 ),

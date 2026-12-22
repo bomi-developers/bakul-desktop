@@ -2,6 +2,138 @@ import 'package:flutter/foundation.dart';
 
 enum AppPage { pos, products, stock, warehouseRequests, warehouseStock, dailyReport }
 
+enum UserRole {
+  kasir('Kasir'),
+  admin('Admin'),
+  gudang('Gudang');
+
+  final String label;
+  const UserRole(this.label);
+
+  bool get canAccessPos => this == UserRole.kasir || this == UserRole.admin;
+  bool get isAdmin => this == UserRole.admin;
+}
+
+enum ConnectionStatus {
+  online('Server Online'),
+  loading('Memuat Data...'),
+  offline('Offline / Gangguan'),
+  sessionExpired('Sesi Berakhir');
+
+  final String label;
+  const ConnectionStatus(this.label);
+}
+
+class EmployeeUser {
+  final String id;
+  final String name;
+  final String username;
+  final String email;
+  final String phone;
+  final UserRole role;
+  final String password;
+
+  const EmployeeUser({
+    required this.id,
+    required this.name,
+    required this.username,
+    required this.email,
+    required this.phone,
+    required this.role,
+    required this.password,
+  });
+
+  EmployeeUser copyWith({
+    String? name,
+    String? email,
+    String? phone,
+    String? password,
+  }) {
+    return EmployeeUser(
+      id: id,
+      name: name ?? this.name,
+      username: username,
+      email: email ?? this.email,
+      phone: phone ?? this.phone,
+      role: role,
+      password: password ?? this.password,
+    );
+  }
+}
+
+class KiosLocation {
+  final String id;
+  final String code;
+  final String name;
+  final String address;
+  final String phone;
+  final bool isOpen;
+
+  const KiosLocation({
+    required this.id,
+    required this.code,
+    required this.name,
+    required this.address,
+    required this.phone,
+    this.isOpen = true,
+  });
+}
+
+class Customer {
+  final String id;
+  final String name;
+  final String phone;
+  final String address;
+  final String note;
+
+  const Customer({
+    required this.id,
+    required this.name,
+    this.phone = '',
+    this.address = '',
+    this.note = '',
+  });
+
+  Customer copyWith({
+    String? name,
+    String? phone,
+    String? address,
+    String? note,
+  }) {
+    return Customer(
+      id: id,
+      name: name ?? this.name,
+      phone: phone ?? this.phone,
+      address: address ?? this.address,
+      note: note ?? this.note,
+    );
+  }
+}
+
+class PaymentMethodOption {
+  final String id;
+  final String code;
+  final String name;
+  final bool isCash;
+  final bool isQris;
+  final String accountNumber;
+  final String accountHolder;
+  final String description;
+
+  const PaymentMethodOption({
+    required this.id,
+    required this.code,
+    required this.name,
+    this.isCash = false,
+    this.isQris = false,
+    this.accountNumber = '',
+    this.accountHolder = '',
+    this.description = '',
+  });
+
+  bool get hasAccountNumber => accountNumber.trim().isNotEmpty;
+}
+
 enum StockStatus { safe, low, empty }
 
 enum RequestStatus {
@@ -348,17 +480,21 @@ class CartTotals {
 class TransactionRecord {
   final String id;
   final DateTime timestamp;
+  final String kiosId;
+  final String kiosName;
+  final String cashierId;
   final String cashierName;
-  final String shiftId;
-  final String shiftLabel;
+  final String? customerId;
   final String customerName;
+  final String note;
   final List<CartItem> items;
   final int subtotal;
   final int discountAmount;
-  final int serviceAmount;
-  final int taxAmount;
   final int total;
-  final PaymentMethod paymentMethod;
+  final String paymentMethodId;
+  final String paymentMethodName;
+  final String paymentAccountNumber;
+  final bool isCashPayment;
   final int paidAmount;
   final int changeAmount;
   final String reference;
@@ -366,17 +502,21 @@ class TransactionRecord {
   const TransactionRecord({
     required this.id,
     required this.timestamp,
+    this.kiosId = 'kios-1',
+    this.kiosName = 'Kios Pasar Baru',
+    this.cashierId = 'u-kasir',
     required this.cashierName,
-    required this.shiftId,
-    required this.shiftLabel,
+    this.customerId,
     required this.customerName,
+    this.note = '',
     required this.items,
     required this.subtotal,
     required this.discountAmount,
-    this.serviceAmount = 0,
-    this.taxAmount = 0,
     required this.total,
-    required this.paymentMethod,
+    this.paymentMethodId = 'pm-tunai',
+    this.paymentMethodName = 'Tunai',
+    this.paymentAccountNumber = '',
+    this.isCashPayment = true,
     required this.paidAmount,
     required this.changeAmount,
     this.reference = '',
@@ -386,21 +526,23 @@ class TransactionRecord {
 class HeldOrder {
   final String id;
   final DateTime savedAt;
+  final String kiosId;
+  final String? customerId;
   final String customerName;
+  final String note;
   final List<CartItem> items;
   final DiscountState discount;
-  final DiscountState tax;
-  final DiscountState service;
   final int total;
 
   const HeldOrder({
     required this.id,
     required this.savedAt,
+    this.kiosId = 'kios-1',
+    this.customerId,
     required this.customerName,
+    this.note = '',
     required this.items,
     required this.discount,
-    this.tax = const DiscountState(mode: DiscountMode.pct),
-    this.service = const DiscountState(mode: DiscountMode.pct),
     required this.total,
   });
 }

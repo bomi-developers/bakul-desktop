@@ -262,6 +262,8 @@ class _WarehouseStockPageState extends State<WarehouseStockPage> {
                                 final p = list[index];
                                 return _WarehouseStockRow(
                                   product: p,
+                                  canAdjustWarehouse:
+                                      widget.controller.isAdmin,
                                   onRequestToStore: () =>
                                       widget.onRequestToStore(p),
                                   onQuickAddWarehouse: () =>
@@ -286,11 +288,13 @@ class _WarehouseStockPageState extends State<WarehouseStockPage> {
 
 class _WarehouseStockRow extends StatefulWidget {
   final Product product;
+  final bool canAdjustWarehouse;
   final VoidCallback onRequestToStore;
   final VoidCallback onQuickAddWarehouse;
 
   const _WarehouseStockRow({
     required this.product,
+    required this.canAdjustWarehouse,
     required this.onRequestToStore,
     required this.onQuickAddWarehouse,
   });
@@ -516,20 +520,22 @@ class _WarehouseStockRowState extends State<_WarehouseStockRow> {
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
                 _WhPillBtn(
-                  label: 'Minta ke Toko',
+                  label: 'Minta ke Kios',
                   isPrimary: true,
                   onTap: widget.onRequestToStore,
                 ),
-                const SizedBox(width: 6),
-                Tooltip(
-                  message:
-                      'Simulasi tambah stok gudang (+${p.isWeighted ? '10 kg' : '20 ${p.unit}'})',
-                  child: _WhPillBtn(
-                    label: '+${p.isWeighted ? '10' : '20'}',
-                    isPrimary: false,
-                    onTap: widget.onQuickAddWarehouse,
+                if (widget.canAdjustWarehouse) ...[
+                  const SizedBox(width: 6),
+                  Tooltip(
+                    message:
+                        'Simulasi tambah stok gudang (+${p.isWeighted ? '10 kg' : '20 ${p.unit}'})',
+                    child: _WhPillBtn(
+                      label: '+${p.isWeighted ? '10' : '20'}',
+                      isPrimary: false,
+                      onTap: widget.onQuickAddWarehouse,
+                    ),
                   ),
-                ),
+                ],
               ],
             ),
           ),

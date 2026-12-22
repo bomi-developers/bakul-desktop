@@ -4,10 +4,11 @@ import '../../theme/pos_theme.dart';
 Future<T?> showPosModal<T>({
   required BuildContext context,
   required WidgetBuilder builder,
+  bool barrierDismissible = true,
 }) {
   return showGeneralDialog<T>(
     context: context,
-    barrierDismissible: true,
+    barrierDismissible: barrierDismissible,
     barrierLabel: 'Tutup dialog',
     barrierColor: const Color(0x88101A14),
     transitionDuration: const Duration(milliseconds: 90),
@@ -24,6 +25,7 @@ class PosModalShell extends StatelessWidget {
   final Widget body;
   final List<Widget>? footerActions;
   final Color bodyBackground;
+  final bool showCloseButton;
 
   const PosModalShell({
     super.key,
@@ -32,6 +34,7 @@ class PosModalShell extends StatelessWidget {
     required this.body,
     this.footerActions,
     this.bodyBackground = PosColors.surface,
+    this.showCloseButton = true,
   });
 
   @override
@@ -80,25 +83,27 @@ class PosModalShell extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Expanded(child: titleWidget),
-                      const SizedBox(width: 12),
-                      InkWell(
-                        onTap: () => Navigator.of(context).pop(),
-                        borderRadius: BorderRadius.circular(8),
-                        child: Container(
-                          width: 32,
-                          height: 32,
-                          decoration: BoxDecoration(
-                            color: PosColors.surfaceSubtle,
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          alignment: Alignment.center,
-                          child: const Icon(
-                            Icons.close_rounded,
-                            size: 18,
-                            color: PosColors.textSecondary,
+                      if (showCloseButton) ...[
+                        const SizedBox(width: 12),
+                        InkWell(
+                          onTap: () => Navigator.of(context).pop(),
+                          borderRadius: BorderRadius.circular(8),
+                          child: Container(
+                            width: 32,
+                            height: 32,
+                            decoration: BoxDecoration(
+                              color: PosColors.surfaceSubtle,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            alignment: Alignment.center,
+                            child: const Icon(
+                              Icons.close_rounded,
+                              size: 18,
+                              color: PosColors.textSecondary,
+                            ),
                           ),
                         ),
-                      ),
+                      ],
                     ],
                   ),
                 ),

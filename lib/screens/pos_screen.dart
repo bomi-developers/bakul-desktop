@@ -6,16 +6,21 @@ import '../state/pos_controller.dart';
 import '../theme/pos_theme.dart';
 import '../widgets/cart_panel.dart';
 import '../widgets/catalog_section.dart';
+import '../widgets/connection_status_pill.dart';
 import '../widgets/daily_report_page.dart';
 import '../widgets/desktop_nav_rail.dart';
+import '../widgets/modals/account_modal.dart';
 import '../widgets/modals/charge_adjustment_modal.dart';
+import '../widgets/modals/customer_picker_modal.dart';
 import '../widgets/modals/held_orders_modal.dart';
 import '../widgets/modals/history_modal.dart';
+import '../widgets/modals/kios_picker_modal.dart';
 import '../widgets/modals/modal_shell.dart';
 import '../widgets/modals/payment_modal.dart';
 import '../widgets/modals/product_form_modal.dart';
 import '../widgets/modals/receipt_modal.dart';
 import '../widgets/modals/scanner_modal.dart';
+import '../widgets/modals/session_expired_modal.dart';
 import '../widgets/modals/shortcuts_modal.dart';
 import '../widgets/modals/stock_adjust_modal.dart';
 import '../widgets/modals/warehouse_request_modal.dart';
@@ -26,36 +31,97 @@ import '../widgets/stock_page.dart';
 import '../widgets/toast_overlay.dart';
 import '../widgets/warehouse_requests_page.dart';
 import '../widgets/warehouse_stock_page.dart';
+import 'login_screen.dart';
 
 class PosScreen extends StatefulWidget {
-  const PosScreen({super.key});
+  final PosController? controller;
+
+  const PosScreen({super.key, this.controller});
 
   @override
   State<PosScreen> createState() => _PosScreenState();
 }
 
 class _PosScreenState extends State<PosScreen> {
-  final PosController _controller = PosController();
+  late final PosController _controller;
+  late final bool _ownsController;
   final TextEditingController _searchCtrl = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
-  final FocusNode _customerFocus = FocusNode();
+  final FocusNode _noteFocus = FocusNode();
 
   int _gridColumns = 5;
+  bool _kiosDialogOpen = false;
+  bool _sessionDialogOpen = false;
 
   @override
   void initState() {
     super.initState();
+    _ownsController = widget.controller == null;
+    _controller = widget.controller ?? PosController();
+    _controller.addListener(_onControllerStateChanged);
     HardwareKeyboard.instance.addHandler(_handleGlobalKeyEvent);
+    _checkModalGates();
   }
 
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_handleGlobalKeyEvent);
-    _controller.dispose();
+    _controller.removeListener(_onControllerStateChanged);
+    if (_ownsController) {
+      _controller.dispose();
+    }
     _searchCtrl.dispose();
     _searchFocus.dispose();
-    _customerFocus.dispose();
+    _noteFocus.dispose();
     super.dispose();
+  }
+
+  void _onControllerStateChanged() {
+    _checkModalGates();
+  }
+
+  void _checkModalGates() {
+    if (!mounted) return;
+    if (_controller.isAuthenticated &&
+        _controller.needsKiosSelection &&
+        !_kiosDialogOpen) {
+      _kiosDialogOpen = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted) {
+          _kiosDialogOpen = false;
+          return;
+        }
+        await showPosModal<KiosLocation>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => KiosPickerModal(
+            controller: _controller,
+            mandatory: true,
+          ),
+        );
+        _kiosDialogOpen = false;
+      });
+    }
+
+    if (_controller.isAuthenticated &&
+        _controller.sessionExpired &&
+        !_sessionDialogOpen) {
+      _sessionDialogOpen = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted) {
+          _sessionDialogOpen = false;
+          return;
+        }
+        await showPosModal<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => SessionExpiredModal(
+            onRelogin: _controller.resolveSessionExpiredToLogin,
+          ),
+        );
+        _sessionDialogOpen = false;
+      });
+    }
   }
 
   bool get _isEditingText {
@@ -76,9 +142,8 @@ class _PosScreenState extends State<PosScreen> {
 
   bool _handleGlobalKeyEvent(KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) return false;
-    if (!mounted) return false;
+    if (!mounted || !_controller.isAuthenticated) return false;
 
-    // Only intercept when PosScreen is the top active route (no modal open)
     final route = ModalRoute.of(context);
     if (route != null && !route.isCurrent) return false;
 
@@ -88,13 +153,17 @@ class _PosScreenState extends State<PosScreen> {
     final alt = hw.isAltPressed;
     final typing = _isEditingText;
 
-    // 1. Global Page Switching (customizable, defaults Ctrl+1..6)
+    // 1. Global Page Switching (6 pages: Ctrl+1..6)
     if (_matchesAction(PosShortcutAction.navPos, event, hw, typing: typing)) {
       _controller.setPage(AppPage.pos);
       return true;
     }
     if (_matchesAction(
-        PosShortcutAction.navProducts, event, hw, typing: typing)) {
+      PosShortcutAction.navProducts,
+      event,
+      hw,
+      typing: typing,
+    )) {
       _controller.setPage(AppPage.products);
       return true;
     }
@@ -103,32 +172,65 @@ class _PosScreenState extends State<PosScreen> {
       return true;
     }
     if (_matchesAction(
-        PosShortcutAction.navWarehouseRequests, event, hw, typing: typing)) {
+      PosShortcutAction.navWarehouseRequests,
+      event,
+      hw,
+      typing: typing,
+    )) {
       _controller.setPage(AppPage.warehouseRequests);
       return true;
     }
     if (_matchesAction(
-        PosShortcutAction.navWarehouseStock, event, hw, typing: typing)) {
+      PosShortcutAction.navWarehouseStock,
+      event,
+      hw,
+      typing: typing,
+    )) {
       _controller.setPage(AppPage.warehouseStock);
       return true;
     }
     if (_matchesAction(
-        PosShortcutAction.navDailyReport, event, hw, typing: typing)) {
+      PosShortcutAction.navDailyReport,
+      event,
+      hw,
+      typing: typing,
+    )) {
       _controller.setPage(AppPage.dailyReport);
       return true;
     }
 
-    // 2. Global Shortcuts Customizer Modal (default F12)
+    // 2. Global Shortcuts Modal (F12) & Account / Kios
     if (_matchesAction(
-        PosShortcutAction.openShortcuts, event, hw, typing: typing)) {
+      PosShortcutAction.openShortcuts,
+      event,
+      hw,
+      typing: typing,
+    )) {
       _openShortcutsModal();
       return true;
     }
+    if (_matchesAction(
+      PosShortcutAction.openKiosPicker,
+      event,
+      hw,
+      typing: typing,
+    )) {
+      _openKiosPickerModal();
+      return true;
+    }
+    if (_matchesAction(
+      PosShortcutAction.openAccount,
+      event,
+      hw,
+      typing: typing,
+    )) {
+      _openAccountModal();
+      return true;
+    }
 
-    // Only POS-specific cashier shortcuts below
     if (_controller.currentPage != AppPage.pos) return false;
 
-    // 3. Escape: clear search or release input focus cleanly
+    // 3. Escape
     if (key == LogicalKeyboardKey.escape) {
       if (_searchFocus.hasFocus && _searchCtrl.text.isNotEmpty) {
         _searchCtrl.clear();
@@ -142,15 +244,18 @@ class _PosScreenState extends State<PosScreen> {
       return false;
     }
 
-    // 4. From inside Search input: ArrowDown jumps cleanly to product grid
     if (_searchFocus.hasFocus && key == LogicalKeyboardKey.arrowDown) {
       FocusManager.instance.primaryFocus?.unfocus();
       return true;
     }
 
-    // 5. Dynamic Customizable POS Shortcuts
+    // 4. POS Shortcuts
     if (_matchesAction(
-            PosShortcutAction.focusSearch, event, hw, typing: typing) ||
+          PosShortcutAction.focusSearch,
+          event,
+          hw,
+          typing: typing,
+        ) ||
         (ctrlOrCmd && !alt && key == LogicalKeyboardKey.keyF) ||
         (!typing && !ctrlOrCmd && !alt && key == LogicalKeyboardKey.slash)) {
       _focusSearch();
@@ -165,75 +270,76 @@ class _PosScreenState extends State<PosScreen> {
       return true;
     }
     if (_matchesAction(
-        PosShortcutAction.focusCustomer, event, hw, typing: typing)) {
-      _customerFocus.requestFocus();
+      PosShortcutAction.focusCustomer,
+      event,
+      hw,
+      typing: typing,
+    )) {
+      _openCustomerPickerModal();
       return true;
     }
     if (_matchesAction(
-        PosShortcutAction.removeDiscount, event, hw, typing: typing)) {
+      PosShortcutAction.removeDiscount,
+      event,
+      hw,
+      typing: typing,
+    )) {
       _controller.removeDiscount();
       _controller.showToast('Diskon dihapus');
       return true;
     }
     if (_matchesAction(
-        PosShortcutAction.focusDiscount, event, hw, typing: typing)) {
-      _openChargeModal(ChargeTab.discount);
+      PosShortcutAction.focusDiscount,
+      event,
+      hw,
+      typing: typing,
+    )) {
+      _openDiscountModal();
       return true;
     }
     if (_matchesAction(
-        PosShortcutAction.toggleDiscountMode, event, hw, typing: typing)) {
-      _openChargeModal(ChargeTab.tax);
-      return true;
-    }
-    if (_matchesAction(PosShortcutAction.holdOrder, event, hw, typing: typing)) {
+      PosShortcutAction.holdOrder,
+      event,
+      hw,
+      typing: typing,
+    )) {
       _controller.holdCurrentOrder();
       return true;
     }
     if (_matchesAction(
-        PosShortcutAction.openHeldOrders, event, hw, typing: typing)) {
+      PosShortcutAction.openHeldOrders,
+      event,
+      hw,
+      typing: typing,
+    )) {
       _openHeldOrdersModal();
       return true;
     }
     if (_matchesAction(
-        PosShortcutAction.openHistory, event, hw, typing: typing)) {
+      PosShortcutAction.openHistory,
+      event,
+      hw,
+      typing: typing,
+    )) {
       _openHistoryModal();
       return true;
     }
     if (_matchesAction(
-        PosShortcutAction.openAddProduct, event, hw, typing: typing)) {
-      _openProductModal();
-      return true;
-    }
-    if (_matchesAction(
-        PosShortcutAction.openScanner, event, hw, typing: typing)) {
+      PosShortcutAction.openScanner,
+      event,
+      hw,
+      typing: typing,
+    )) {
       _openScannerModal();
       return true;
     }
     if (_matchesAction(
-        PosShortcutAction.toggleShift, event, hw, typing: typing)) {
-      _controller.toggleShift();
-      return true;
-    }
-    if (_matchesAction(PosShortcutAction.clearCart, event, hw, typing: typing)) {
+      PosShortcutAction.clearCart,
+      event,
+      hw,
+      typing: typing,
+    )) {
       _confirmClearCart();
-      return true;
-    }
-
-    // Payment methods
-    if (_matchesAction(PosShortcutAction.payTunai, event, hw, typing: typing)) {
-      _controller.setPaymentMethod(PaymentMethod.tunai);
-      _controller.showToast('Metode bayar: Tunai');
-      return true;
-    }
-    if (_matchesAction(PosShortcutAction.payQris, event, hw, typing: typing)) {
-      _controller.setPaymentMethod(PaymentMethod.qris);
-      _controller.showToast('Metode bayar: QRIS');
-      return true;
-    }
-    if (_matchesAction(
-        PosShortcutAction.payTransfer, event, hw, typing: typing)) {
-      _controller.setPaymentMethod(PaymentMethod.transfer);
-      _controller.showToast('Metode bayar: Transfer');
       return true;
     }
 
@@ -247,7 +353,11 @@ class _PosScreenState extends State<PosScreen> {
       return true;
     }
     if (_matchesAction(
-        PosShortcutAction.catBuahUmbi, event, hw, typing: typing)) {
+      PosShortcutAction.catBuahUmbi,
+      event,
+      hw,
+      typing: typing,
+    )) {
       _controller.setCategory('buah-umbi');
       return true;
     }
@@ -256,24 +366,40 @@ class _PosScreenState extends State<PosScreen> {
       return true;
     }
     if (_matchesAction(
-        PosShortcutAction.catSembako, event, hw, typing: typing)) {
+      PosShortcutAction.catSembako,
+      event,
+      hw,
+      typing: typing,
+    )) {
       _controller.setCategory('sembako');
       return true;
     }
     if (_matchesAction(
-        PosShortcutAction.catMinuman, event, hw, typing: typing)) {
+      PosShortcutAction.catMinuman,
+      event,
+      hw,
+      typing: typing,
+    )) {
       _controller.setCategory('minuman');
       return true;
     }
 
     // Filters
     if (_matchesAction(
-        PosShortcutAction.toggleWeightedOnly, event, hw, typing: typing)) {
+      PosShortcutAction.toggleWeightedOnly,
+      event,
+      hw,
+      typing: typing,
+    )) {
       _controller.setWeightedOnly(!_controller.weightedOnly);
       return true;
     }
     if (_matchesAction(
-        PosShortcutAction.resetFilters, event, hw, typing: typing)) {
+      PosShortcutAction.resetFilters,
+      event,
+      hw,
+      typing: typing,
+    )) {
       _searchCtrl.clear();
       _controller.resetFilters();
       _controller.showToast('Filter & pencarian direset');
@@ -290,7 +416,11 @@ class _PosScreenState extends State<PosScreen> {
       return true;
     }
     if (_matchesAction(
-        PosShortcutAction.editCartWeight, event, hw, typing: typing)) {
+      PosShortcutAction.editCartWeight,
+      event,
+      hw,
+      typing: typing,
+    )) {
       final ci = _controller.selectedCartItem;
       if (ci != null && ci.isWeighted) {
         final prod = _controller.findProduct(ci.productId);
@@ -299,17 +429,29 @@ class _PosScreenState extends State<PosScreen> {
       return true;
     }
     if (_matchesAction(
-        PosShortcutAction.increaseQty, event, hw, typing: typing)) {
+      PosShortcutAction.increaseQty,
+      event,
+      hw,
+      typing: typing,
+    )) {
       _controller.stepSelectedCartItem(1);
       return true;
     }
     if (_matchesAction(
-        PosShortcutAction.decreaseQty, event, hw, typing: typing)) {
+      PosShortcutAction.decreaseQty,
+      event,
+      hw,
+      typing: typing,
+    )) {
       _controller.stepSelectedCartItem(-1);
       return true;
     }
     if (_matchesAction(
-            PosShortcutAction.removeCartItem, event, hw, typing: typing) ||
+          PosShortcutAction.removeCartItem,
+          event,
+          hw,
+          typing: typing,
+        ) ||
         (ctrlOrCmd &&
             !alt &&
             !typing &&
@@ -318,53 +460,56 @@ class _PosScreenState extends State<PosScreen> {
       return true;
     }
 
-    // Selected Catalog Product actions
+    if (typing) return false;
+
+    // Catalog Grid Navigation (Arrow Keys)
+    if (!ctrlOrCmd && !alt && key == LogicalKeyboardKey.arrowRight) {
+      _controller.moveCatalogSelection(1);
+      return true;
+    }
+    if (!ctrlOrCmd && !alt && key == LogicalKeyboardKey.arrowLeft) {
+      _controller.moveCatalogSelection(-1);
+      return true;
+    }
+    if (!ctrlOrCmd && !alt && key == LogicalKeyboardKey.arrowDown) {
+      _controller.moveCatalogSelection(_gridColumns);
+      return true;
+    }
+    if (!ctrlOrCmd && !alt && key == LogicalKeyboardKey.arrowUp) {
+      _controller.moveCatalogSelection(-_gridColumns);
+      return true;
+    }
+
+    // Add selected product
     if (_matchesAction(
-            PosShortcutAction.addSelectedProduct, event, hw, typing: typing) ||
-        (!typing && !ctrlOrCmd && !alt && key == LogicalKeyboardKey.space)) {
+      PosShortcutAction.addSelectedProduct,
+      event,
+      hw,
+      typing: false,
+    )) {
       final prod = _controller.selectedCatalogProduct;
       if (prod != null) {
         _controller.addProductToCart(prod);
       }
       return true;
     }
-    if (_matchesAction(
-        PosShortcutAction.weightSelectedProduct, event, hw, typing: typing)) {
-      final prod = _controller.selectedCatalogProduct;
-      if (prod != null && prod.isWeighted) {
-        _openWeightModal(prod, editingExisting: false);
-      } else if (prod != null) {
-        _controller.showToast(
-          '${prod.name} adalah produk satuan (bukan timbangan)',
-        );
-      }
-      return true;
-    }
-    if (_matchesAction(
-        PosShortcutAction.editSelectedProduct, event, hw, typing: typing)) {
-      final prod = _controller.selectedCatalogProduct;
-      if (prod != null) _openProductModal(editProduct: prod);
-      return true;
-    }
 
-    // Product Grid Arrow Navigation (when not typing)
-    if (!typing && !ctrlOrCmd && !alt) {
-      if (key == LogicalKeyboardKey.arrowRight) {
-        _controller.moveCatalogSelection(1);
-        return true;
+    // Open weight modal for selected product
+    if (_matchesAction(
+      PosShortcutAction.weightSelectedProduct,
+      event,
+      hw,
+      typing: false,
+    )) {
+      final prod = _controller.selectedCatalogProduct;
+      if (prod != null) {
+        if (prod.isWeighted) {
+          _openWeightModal(prod, editingExisting: false);
+        } else {
+          _controller.showToast('"${prod.name}" adalah produk satuan');
+        }
       }
-      if (key == LogicalKeyboardKey.arrowLeft) {
-        _controller.moveCatalogSelection(-1);
-        return true;
-      }
-      if (key == LogicalKeyboardKey.arrowDown) {
-        _controller.moveCatalogSelection(_gridColumns);
-        return true;
-      }
-      if (key == LogicalKeyboardKey.arrowUp) {
-        _controller.moveCatalogSelection(-_gridColumns);
-        return true;
-      }
+      return true;
     }
 
     return false;
@@ -379,35 +524,42 @@ class _PosScreenState extends State<PosScreen> {
   }
 
   void _handleSearchSubmitted(String rawValue) {
-    final q = rawValue.trim();
-    if (q.isEmpty) return;
+    final code = rawValue.trim();
+    if (code.isEmpty) return;
 
-    final match = _controller.parseAndFindBarcode(q);
-    if (match != null) {
+    final matched = _controller.parseAndFindBarcode(code);
+    if (matched != null) {
       _controller.processBarcodeScan(
-        q,
-        onUnknownBarcodeRegister: _openAddProductWithBarcode,
+        code,
+        onUnknownBarcodeRegister: _controller.isAdmin
+            ? (unknown) => _openProductModal(prefillBarcode: unknown)
+            : null,
       );
       _searchCtrl.clear();
       _controller.setSearchQuery('');
+      _searchFocus.requestFocus();
+      return;
+    }
+
+    if (RegExp(r'^\d{5,}$').hasMatch(code)) {
+      _controller.processBarcodeScan(
+        code,
+        onUnknownBarcodeRegister: _controller.isAdmin
+            ? (unknown) => _openProductModal(prefillBarcode: unknown)
+            : null,
+      );
+      _searchCtrl.clear();
+      _controller.setSearchQuery('');
+      _searchFocus.requestFocus();
       return;
     }
 
     final filtered = _controller.filteredProducts;
     if (filtered.length == 1) {
-      _controller.addProductToCart(filtered.first, fromScan: true);
+      _controller.addProductToCart(filtered.first);
       _searchCtrl.clear();
       _controller.setSearchQuery('');
-      return;
-    }
-
-    if (RegExp(r'^\d{6,}$').hasMatch(q)) {
-      _controller.processBarcodeScan(
-        q,
-        onUnknownBarcodeRegister: _openAddProductWithBarcode,
-      );
-      _searchCtrl.clear();
-      _controller.setSearchQuery('');
+      _searchFocus.requestFocus();
     }
   }
 
@@ -416,13 +568,13 @@ class _PosScreenState extends State<PosScreen> {
     required bool editingExisting,
   }) async {
     final existing = _controller.findCartItem(product.id);
-    final initialKg = editingExisting && existing != null ? existing.qty : 0.5;
-
     final result = await showPosModal<WeightSelectionResult>(
       context: context,
-      builder: (_) => WeightModal(product: product, initialKg: initialKg),
+      builder: (_) => WeightModal(
+        product: product,
+        initialKg: editingExisting ? (existing?.qty ?? 0.5) : 0.5,
+      ),
     );
-
     if (result != null) {
       _controller.setWeightedCartItem(
         product: product,
@@ -435,18 +587,17 @@ class _PosScreenState extends State<PosScreen> {
 
   Future<void> _openPaymentModal() async {
     if (_controller.cart.isEmpty) return;
-
     final result = await showPosModal<PaymentResult>(
       context: context,
       builder: (_) => PaymentModal(controller: _controller),
     );
-
-    if (result != null) {
+    if (result != null && mounted) {
       final trx = _controller.completeSale(
+        method: result.method,
         paidAmount: result.paidAmount,
         transferReference: result.transferRef,
       );
-      if (trx != null && mounted) {
+      if (trx != null) {
         _openReceiptModal(trx);
       }
     }
@@ -483,7 +634,23 @@ class _PosScreenState extends State<PosScreen> {
     );
   }
 
+  void _openScannerModal() {
+    showPosModal<void>(
+      context: context,
+      builder: (_) => ScannerModal(
+        controller: _controller,
+        onSimulateScan: (code) => _controller.processBarcodeScan(
+          code,
+          onUnknownBarcodeRegister: _controller.isAdmin
+              ? (unknown) => _openProductModal(prefillBarcode: unknown)
+              : null,
+        ),
+      ),
+    );
+  }
+
   void _openProductModal({Product? editProduct, String prefillBarcode = ''}) {
+    if (!_controller.isAdmin) return;
     showPosModal<void>(
       context: context,
       builder: (_) => ProductFormModal(
@@ -494,10 +661,59 @@ class _PosScreenState extends State<PosScreen> {
     );
   }
 
+  void _openShortcutsModal() {
+    showPosModal<void>(
+      context: context,
+      builder: (_) => ShortcutsModal(controller: _controller),
+    );
+  }
+
+  void _openDiscountModal() {
+    showPosModal<void>(
+      context: context,
+      builder: (_) => ChargeAdjustmentModal(
+        controller: _controller,
+        initialTab: ChargeTab.discount,
+      ),
+    );
+  }
+
+  void _openCustomerPickerModal() {
+    showPosModal<void>(
+      context: context,
+      builder: (_) => CustomerPickerModal(controller: _controller),
+    );
+  }
+
+  void _openKiosPickerModal() {
+    showPosModal<void>(
+      context: context,
+      builder: (_) => KiosPickerModal(controller: _controller),
+    );
+  }
+
+  void _openAccountModal() {
+    showPosModal<void>(
+      context: context,
+      builder: (_) => AccountModal(
+        controller: _controller,
+        onChangeKios: _openKiosPickerModal,
+      ),
+    );
+  }
+
+  void _openConnectionStatusModal() {
+    showPosModal<void>(
+      context: context,
+      builder: (_) => ConnectionStatusModal(controller: _controller),
+    );
+  }
+
   void _openStockAdjustModal(
     Product product, {
     StockMutationType initialType = StockMutationType.restock,
   }) {
+    if (!_controller.isAdmin) return;
     showPosModal<void>(
       context: context,
       builder: (_) => StockAdjustModal(
@@ -518,42 +734,6 @@ class _PosScreenState extends State<PosScreen> {
         controller: _controller,
         preselectedProduct: preselectedProduct,
         prefillCritical: prefillCritical,
-      ),
-    );
-  }
-
-  void _openAddProductWithBarcode(String code) {
-    _openProductModal(prefillBarcode: code);
-  }
-
-  void _openScannerModal() {
-    showPosModal<void>(
-      context: context,
-      builder: (_) => ScannerModal(
-        controller: _controller,
-        onSimulateScan: (code) {
-          _controller.processBarcodeScan(
-            code,
-            onUnknownBarcodeRegister: _openAddProductWithBarcode,
-          );
-        },
-      ),
-    );
-  }
-
-  void _openShortcutsModal() {
-    showPosModal<void>(
-      context: context,
-      builder: (_) => ShortcutsModal(controller: _controller),
-    );
-  }
-
-  void _openChargeModal(ChargeTab initialTab) {
-    showPosModal<void>(
-      context: context,
-      builder: (_) => ChargeAdjustmentModal(
-        controller: _controller,
-        initialTab: initialTab,
       ),
     );
   }
@@ -617,8 +797,9 @@ class _PosScreenState extends State<PosScreen> {
                       _controller.addProductToCart(product),
                   onOpenWeightModal: (product) =>
                       _openWeightModal(product, editingExisting: false),
-                  onEditProduct: (product) =>
-                      _openProductModal(editProduct: product),
+                  onEditProduct: _controller.isAdmin
+                      ? (product) => _openProductModal(editProduct: product)
+                      : null,
                   onGridColumnsChanged: (cols) => _gridColumns = cols,
                 ),
               ),
@@ -626,8 +807,9 @@ class _PosScreenState extends State<PosScreen> {
             RepaintBoundary(
               child: CartPanel(
                 controller: _controller,
-                customerFocusNode: _customerFocus,
-                onOpenChargeModal: _openChargeModal,
+                noteFocusNode: _noteFocus,
+                onOpenCustomerPicker: _openCustomerPickerModal,
+                onOpenDiscountModal: _openDiscountModal,
                 onEditWeight: (cartItem) {
                   final product = _controller.findProduct(cartItem.productId);
                   if (product != null) {
@@ -659,6 +841,10 @@ class _PosScreenState extends State<PosScreen> {
               product,
               initialType: initialType,
             ),
+            onRequestFromWarehouse: (product) =>
+                _openWarehouseRequestModal(preselectedProduct: product),
+            onOpenCriticalRequest: () =>
+                _openWarehouseRequestModal(prefillCritical: true),
           ),
         );
 
@@ -693,33 +879,52 @@ class _PosScreenState extends State<PosScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: PosColors.chrome,
-      body: RepaintBoundary(
-        child: AnimatedBuilder(
-          animation: _controller,
-          builder: (context, _) {
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (context, _) {
+          // Auth Gate: Show Login Screen when unauthenticated
+          if (!_controller.isAuthenticated) {
             return Stack(
+              children: [
+                LoginScreen(controller: _controller),
+                ToastOverlay(
+                  toasts: _controller.toasts,
+                  onDismiss: _controller.dismissToast,
+                ),
+              ],
+            );
+          }
+
+          final isOffline =
+              _controller.connectionStatus == ConnectionStatus.offline;
+
+          return Scaffold(
+            backgroundColor: PosColors.chrome,
+            body: Stack(
               children: [
                 Column(
                   children: [
-                    // Seamless WhatsApp-style Top Frame Header
+                    // Seamless Top Frame Header (Kios Pill + Account Pill + Connection Status)
                     RepaintBoundary(
                       child: PosTopBar(
                         controller: _controller,
+                        onOpenKiosPicker: _openKiosPickerModal,
+                        onOpenAccount: _openAccountModal,
+                        onOpenConnectionStatus: _openConnectionStatusModal,
                         onOpenScanner: _openScannerModal,
                         onOpenHeldOrders: _openHeldOrdersModal,
                         onOpenHistory: _openHistoryModal,
-                        onOpenAddProduct: () => _openProductModal(),
+                        onOpenAddProduct:
+                            _controller.isAdmin ? () => _openProductModal() : null,
                       ),
                     ),
 
-                    // Seamless Left Icon Rail + Rounded Content Workspace Sheet
+                    // Seamless Left Icon Rail (4 Cashier Kios pages) + Rounded Workspace Sheet
                     Expanded(
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          // Icon-Only Left Sidebar Rail
                           RepaintBoundary(
                             child: DesktopNavRail(
                               currentPage: _controller.currentPage,
@@ -727,17 +932,17 @@ class _PosScreenState extends State<PosScreen> {
                               activeRequestCount:
                                   _controller.activeWarehouseRequestCount,
                               cashierName: _controller.cashierName,
-                              activeShift: _controller.activeShift,
-                              shortcutsKeyLabel: _controller
-                                  .shortcutLabel(PosShortcutAction.openShortcuts),
+                              currentRole: _controller.currentRole,
+                              shortcutsKeyLabel: _controller.shortcutLabel(
+                                PosShortcutAction.openShortcuts,
+                              ),
                               onSelectPage: _controller.setPage,
                               onOpenScanner: _openScannerModal,
                               onOpenShortcuts: _openShortcutsModal,
-                              onToggleShift: _controller.toggleShift,
+                              onOpenAccount: _openAccountModal,
                             ),
                           ),
 
-                          // Rounded Main Content Surface (WhatsApp Desktop style)
                           Expanded(
                             child: Container(
                               decoration: BoxDecoration(
@@ -753,7 +958,85 @@ class _PosScreenState extends State<PosScreen> {
                               clipBehavior: Clip.hardEdge,
                               child: Column(
                                 children: [
+                                  // Top Sync Progress Bar (when loading/refreshing)
+                                  if (_controller.isSyncing)
+                                    const LinearProgressIndicator(
+                                      minHeight: 2.5,
+                                      backgroundColor: PosColors.primarySoft,
+                                      color: PosColors.primary,
+                                    ),
+
+                                  // Offline Error Alert Strip
+                                  if (isOffline)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 18,
+                                        vertical: 8,
+                                      ),
+                                      decoration: const BoxDecoration(
+                                        color: PosColors.dangerSoft,
+                                        border: Border(
+                                          bottom: BorderSide(
+                                            color: PosColors.dangerBorder,
+                                          ),
+                                        ),
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          const Icon(
+                                            Icons.cloud_off_rounded,
+                                            size: 16,
+                                            color: PosColors.danger,
+                                          ),
+                                          const SizedBox(width: 8),
+                                          const Expanded(
+                                            child: Text(
+                                              'Status Disconnected — koneksi ke API & jaringan terputus. Transaksi tidak dapat disimpan sampai koneksi kembali Connected.',
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w700,
+                                                color: PosColors.danger,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 10),
+                                          MouseRegion(
+                                            cursor: SystemMouseCursors.click,
+                                            child: GestureDetector(
+                                              onTap: () =>
+                                                  _controller.simulateRefresh(
+                                                label:
+                                                    'Koneksi ke server berhasil dipulihkan',
+                                              ),
+                                              child: Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 10,
+                                                  vertical: 4,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: PosColors.danger,
+                                                  borderRadius:
+                                                      BorderRadius.circular(7),
+                                                ),
+                                                child: const Text(
+                                                  'Hubungkan Ulang',
+                                                  style: TextStyle(
+                                                    fontSize: 11.5,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: Colors.white,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+
                                   Expanded(child: _buildActiveWorkspace()),
+
                                   _PosStatusFooter(
                                     shortcutKeyLabel: _controller.shortcutLabel(
                                       PosShortcutAction.openShortcuts,
@@ -776,9 +1059,9 @@ class _PosScreenState extends State<PosScreen> {
                   onDismiss: _controller.dismissToast,
                 ),
               ],
-            );
-          },
-        ),
+            ),
+          );
+        },
       ),
     );
   }

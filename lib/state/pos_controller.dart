@@ -7,19 +7,52 @@ import '../utils/formatters.dart';
 
 enum ScannerFlashState { idle, success, error }
 
+class LoginAttemptResult {
+  final bool success;
+  final bool blockedByRole;
+  final String? errorMessage;
+
+  const LoginAttemptResult({
+    required this.success,
+    this.blockedByRole = false,
+    this.errorMessage,
+  });
+}
+
 class PosController extends ChangeNotifier {
-  PosController() {
-    final isShift1 = DateTime.now().hour < 14;
-    _activeShiftId = isShift1 ? 'shift-1' : 'shift-2';
+  PosController({
+    EmployeeUser? initialUser,
+    KiosLocation? initialKios,
+  }) {
+    _users = List<EmployeeUser>.from(kDemoUsers);
+    _kiosList = List<KiosLocation>.from(kDemoKiosList);
+    _paymentMethods = List<PaymentMethodOption>.from(kDemoPaymentMethods);
+    _customers = createDemoCustomers();
     _products = List<Product>.from(kDefaultProducts);
     _transactions = createDemoTransactions();
     _stockLogs = createDemoStockLogs();
     _warehouseRequests = createDemoWarehouseRequests();
     _shortcuts = Map<PosShortcutAction, ShortcutCombo>.from(_defaultShortcuts);
-    _trxCounter = _transactions.length + 1;
+    _trxCounter = 113;
     _requestCounter = _warehouseRequests.length + 1;
+    _selectedPaymentMethodId = _paymentMethods.first.id;
+
+    if (initialUser != null) {
+      _currentUser = initialUser;
+      _loggedInAt = DateTime.now();
+      if (initialKios != null) {
+        _activeKios = initialKios;
+        _products = productsForKios(initialKios.id);
+      } else {
+        _needsKiosSelection = true;
+      }
+    }
   }
 
+  late List<EmployeeUser> _users;
+  late List<KiosLocation> _kiosList;
+  late List<PaymentMethodOption> _paymentMethods;
+  late List<Customer> _customers;
   late List<Product> _products;
   late List<TransactionRecord> _transactions;
   late List<StockMutationLog> _stockLogs;
@@ -31,13 +64,20 @@ class PosController extends ChangeNotifier {
   final List<CartItem> _cart = [];
   final List<PosToastMessage> _toasts = [];
 
-  AppPage _currentPage = AppPage.pos;
-  bool _sidebarExpanded = false;
-  int _requestCounter = 1;
+  // Auth, Server URL, Kios & Connection state (in-memory UI prototype)
+  String _serverUrl = kDefaultServerUrl;
+  EmployeeUser? _currentUser;
+  DateTime? _loggedInAt;
+  KiosLocation? _activeKios;
+  bool _needsKiosSelection = false;
+  ConnectionStatus _connectionStatus = ConnectionStatus.online;
+  bool _isSyncing = false;
+  bool _sessionExpired = false;
 
-  int _trxCounter = 1;
+  AppPage _currentPage = AppPage.pos;
+  int _requestCounter = 4;
+  int _trxCounter = 113;
   int _toastSeq = 0;
-  String _activeShiftId = 'shift-1';
   String _activeCategory = 'all';
   String _searchQuery = '';
   bool _weightedOnly = false;
@@ -47,50 +87,54 @@ class PosController extends ChangeNotifier {
   int _selectedProductIndex = 0;
   String? _selectedCartProductId;
   ScannerFlashState _scannerFlash = ScannerFlashState.idle;
-  String _customerName = '';
+  Customer? _selectedCustomer;
+  String _transactionNote = '';
   DiscountState _discount = const DiscountState();
   DiscountState _tax = const DiscountState(mode: DiscountMode.pct);
   DiscountState _service = const DiscountState(mode: DiscountMode.pct);
-  PaymentMethod _paymentMethod = PaymentMethod.tunai;
+  late String _selectedPaymentMethodId;
 
   Timer? _flashTimer;
   Timer? _highlightTimer;
+  Timer? _syncTimer;
   final Map<int, Timer> _toastTimers = {};
 
-  // Getters
+  // Auth & Environment Getters
+  String get serverUrl => _serverUrl;
+  EmployeeUser? get currentUser => _currentUser;
+  bool get isAuthenticated => _currentUser != null;
+  DateTime? get loggedInAt => _loggedInAt;
+  KiosLocation? get activeKios => _activeKios;
+  bool get needsKiosSelection => _needsKiosSelection;
+  ConnectionStatus get connectionStatus => _connectionStatus;
+  bool get isSyncing => _isSyncing;
+  bool get sessionExpired => _sessionExpired;
+  List<EmployeeUser> get demoUsers => List.unmodifiable(_users);
+  List<KiosLocation> get kiosList => List.unmodifiable(_kiosList);
+  List<Customer> get customers => List.unmodifiable(_customers);
+  List<PaymentMethodOption> get paymentMethods =>
+      List.unmodifiable(_paymentMethods);
+
+  String get cashierName => _currentUser?.name ?? 'Kasir';
+  String get cashierId => _currentUser?.id ?? 'u-kasir-1';
+  UserRole get currentRole => _currentUser?.role ?? UserRole.kasir;
+  bool get isAdmin => currentRole.isAdmin;
+
+  // Existing Data Getters
   List<Product> get products => List.unmodifiable(_products);
   List<TransactionRecord> get transactions => List.unmodifiable(_transactions);
   List<StockMutationLog> get stockLogs => List.unmodifiable(_stockLogs);
   List<WarehouseRequest> get warehouseRequests =>
       List.unmodifiable(_warehouseRequests);
-  List<HeldOrder> get heldOrders => List.unmodifiable(_heldOrders);
+  List<HeldOrder> get heldOrders => List.unmodifiable(
+        _activeKios == null
+            ? _heldOrders
+            : _heldOrders.where((h) => h.kiosId == _activeKios!.id),
+      );
   List<CartItem> get cart => List.unmodifiable(_cart);
   List<PosToastMessage> get toasts => List.unmodifiable(_toasts);
 
   AppPage get currentPage => _currentPage;
-  bool get sidebarExpanded => _sidebarExpanded;
-
-  int get lowStockAlertCount => _products
-      .where((p) => p.isActive && p.stockStatus != StockStatus.safe)
-      .length;
-
-  int get activeWarehouseRequestCount => _warehouseRequests
-      .where((r) => r.status != RequestStatus.received)
-      .length;
-
-  void setPage(AppPage page) {
-    if (_currentPage == page) return;
-    _currentPage = page;
-    notifyListeners();
-  }
-
-  void toggleSidebar() {
-    _sidebarExpanded = !_sidebarExpanded;
-    notifyListeners();
-  }
-
-  ShiftInfo get activeShift => kShifts[_activeShiftId] ?? kShifts['shift-1']!;
-  String get cashierName => activeShift.defaultCashier;
   String get activeCategory => _activeCategory;
   String get searchQuery => _searchQuery;
   bool get weightedOnly => _weightedOnly;
@@ -100,23 +144,221 @@ class PosController extends ChangeNotifier {
   int get selectedProductIndex => _selectedProductIndex;
   String? get selectedCartProductId => _selectedCartProductId;
   ScannerFlashState get scannerFlash => _scannerFlash;
-  String get customerName => _customerName;
+
+  Customer? get selectedCustomer => _selectedCustomer;
+  String get customerName => _selectedCustomer?.name ?? '';
+  String get customerDisplayName =>
+      _selectedCustomer?.name ?? 'Pelanggan Umum';
+  String get transactionNote => _transactionNote;
+
   DiscountState get discount => _discount;
   DiscountState get tax => _tax;
   DiscountState get service => _service;
-  PaymentMethod get paymentMethod => _paymentMethod;
 
-  String get currentOrderCode => '#TRX-${_trxCounter.toString().padLeft(3, '0')}';
+  PaymentMethodOption get selectedPaymentMethod {
+    for (final m in _paymentMethods) {
+      if (m.id == _selectedPaymentMethodId) return m;
+    }
+    return _paymentMethods.first;
+  }
 
+  int get lowStockAlertCount => _products
+      .where((p) => p.isActive && p.stockStatus != StockStatus.safe)
+      .length;
+
+  int get activeWarehouseRequestCount => _warehouseRequests
+      .where((r) => r.status != RequestStatus.received)
+      .length;
+
+  String get currentOrderCode =>
+      'INV-2026-${_trxCounter.toString().padLeft(4, '0')}';
+
+  // Unique cashiers for Admin filter in Daily Report
+  List<({String id, String name})> get knownCashiers {
+    final map = <String, String>{};
+    for (final u in _users) {
+      if (u.role.canAccessPos) {
+        map[u.id] = u.name;
+      }
+    }
+    for (final t in _transactions) {
+      map[t.cashierId] = t.cashierName;
+    }
+    return map.entries.map((e) => (id: e.key, name: e.value)).toList();
+  }
+
+  // Server URL settings (in-memory UI)
+  void setServerUrl(String url) {
+    final clean = url.trim().replaceAll(RegExp(r'/+$'), '');
+    if (clean.isEmpty) return;
+    _serverUrl = clean;
+    notifyListeners();
+    showToast('Server URL diperbarui ke $_serverUrl');
+  }
+
+  // Auth Actions (in-memory UI prototype)
+  LoginAttemptResult login({
+    required String username,
+    required String password,
+  }) {
+    final u = username.trim().toLowerCase();
+    final p = password.trim();
+
+    if (u.isEmpty || p.isEmpty) {
+      return const LoginAttemptResult(
+        success: false,
+        errorMessage: 'Username dan password wajib diisi.',
+      );
+    }
+
+    EmployeeUser? matched;
+    for (final user in _users) {
+      if (user.username.toLowerCase() == u || user.email.toLowerCase() == u) {
+        matched = user;
+        break;
+      }
+    }
+
+    if (matched == null || matched.password != p) {
+      return const LoginAttemptResult(
+        success: false,
+        errorMessage: 'Username atau password salah. Coba akun demo di bawah.',
+      );
+    }
+
+    // Role Guard: Gudang accounts are forbidden from entering POS Cashier mode
+    if (!matched.role.canAccessPos) {
+      return const LoginAttemptResult(
+        success: false,
+        blockedByRole: true,
+        errorMessage:
+            'Akses ditolak: Akun dengan role Gudang tidak dapat masuk ke mode Kasir Kios. Silakan gunakan Web Backoffice (bakul-backend-web).',
+      );
+    }
+
+    _currentUser = matched;
+    _loggedInAt = DateTime.now();
+    _sessionExpired = false;
+    _connectionStatus = ConnectionStatus.online;
+    _currentPage = AppPage.pos;
+    _activeKios = null;
+    _needsKiosSelection = true;
+    resetCurrentCart(silent: true);
+    notifyListeners();
+    return const LoginAttemptResult(success: true);
+  }
+
+  String? changePassword({
+    required String oldPassword,
+    required String newPassword,
+    required String confirmPassword,
+  }) {
+    final user = _currentUser;
+    if (user == null) return 'Sesi tidak ditemukan.';
+    if (oldPassword.trim() != user.password) {
+      return 'Password lama tidak sesuai.';
+    }
+    if (newPassword.trim().length < 3) {
+      return 'Password baru minimal 3 karakter.';
+    }
+    if (newPassword.trim() != confirmPassword.trim()) {
+      return 'Konfirmasi password baru tidak cocok.';
+    }
+    final updated = user.copyWith(password: newPassword.trim());
+    _currentUser = updated;
+    final idx = _users.indexWhere((u) => u.id == user.id);
+    if (idx != -1) {
+      _users[idx] = updated;
+    }
+    notifyListeners();
+    showToast('Password berhasil diperbarui (simulasi UI)');
+    return null;
+  }
+
+  void logout({bool showNotice = true}) {
+    _currentUser = null;
+    _loggedInAt = null;
+    _activeKios = null;
+    _needsKiosSelection = false;
+    _sessionExpired = false;
+    _currentPage = AppPage.pos;
+    resetCurrentCart(silent: true);
+    notifyListeners();
+    if (showNotice) {
+      showToast('Anda telah keluar dari sesi kasir');
+    }
+  }
+
+  // Kios selection
+  void selectKios(KiosLocation kios) {
+    final changed = _activeKios?.id != kios.id;
+    _activeKios = kios;
+    _needsKiosSelection = false;
+    if (changed) {
+      _products = productsForKios(kios.id);
+      _activeCategory = 'all';
+      _searchQuery = '';
+      _selectedProductIndex = 0;
+      resetCurrentCart(silent: true);
+    }
+    notifyListeners();
+    showToast('Kios aktif: ${kios.name} (${kios.code})');
+  }
+
+  // Connection & UI State Simulators (no real network)
+  void simulateRefresh({String? label}) {
+    _syncTimer?.cancel();
+    _isSyncing = true;
+    _connectionStatus = ConnectionStatus.loading;
+    notifyListeners();
+    _syncTimer = Timer(const Duration(milliseconds: 550), () {
+      _isSyncing = false;
+      _connectionStatus = ConnectionStatus.online;
+      notifyListeners();
+      if (label != null) {
+        showToast(label);
+      }
+    });
+  }
+
+  void setConnectionStatus(ConnectionStatus status) {
+    _syncTimer?.cancel();
+    _isSyncing = status == ConnectionStatus.loading;
+    _connectionStatus = status;
+    if (status == ConnectionStatus.sessionExpired) {
+      _sessionExpired = true;
+    }
+    notifyListeners();
+  }
+
+  void triggerSessionExpired() {
+    _syncTimer?.cancel();
+    _isSyncing = false;
+    _connectionStatus = ConnectionStatus.sessionExpired;
+    _sessionExpired = true;
+    notifyListeners();
+  }
+
+  void resolveSessionExpiredToLogin() {
+    _sessionExpired = false;
+    _connectionStatus = ConnectionStatus.online;
+    logout(showNotice: false);
+  }
+
+  // Navigation (6 pages: Kasir, Produk, Stok Kios, Permintaan Gudang, Stok Gudang, Laporan)
+  void setPage(AppPage page) {
+    if (_currentPage == page) return;
+    _currentPage = page;
+    notifyListeners();
+  }
+
+  // Totals (API v1 supports Discount only; Tax & Service kept 0)
   CartTotals computeTotalsFor({
     DiscountState? discountOverride,
     DiscountState? taxOverride,
     DiscountState? serviceOverride,
   }) {
     final disc = discountOverride ?? _discount;
-    final tx = taxOverride ?? _tax;
-    final svc = serviceOverride ?? _service;
-
     final subtotal = _cart.fold<int>(0, (sum, item) => sum + item.subtotal);
     int discountAmount = 0;
     if (disc.enabled && disc.value > 0) {
@@ -128,36 +370,12 @@ class PosController extends ChangeNotifier {
       }
     }
 
-    final afterDiscount = (subtotal - discountAmount).clamp(0, 999999999);
-
-    int serviceAmount = 0;
-    if (svc.enabled && svc.value > 0 && subtotal > 0) {
-      if (svc.mode == DiscountMode.pct) {
-        final pct = svc.value.clamp(0, 100);
-        serviceAmount = ((afterDiscount * pct) / 100).round();
-      } else {
-        serviceAmount = svc.value.round().clamp(0, 999999999);
-      }
-    }
-
-    final taxBase = afterDiscount + serviceAmount;
-    int taxAmount = 0;
-    if (tx.enabled && tx.value > 0 && subtotal > 0) {
-      if (tx.mode == DiscountMode.pct) {
-        final pct = tx.value.clamp(0, 100);
-        taxAmount = ((taxBase * pct) / 100).round();
-      } else {
-        taxAmount = tx.value.round().clamp(0, 999999999);
-      }
-    }
-
-    final total =
-        (afterDiscount + serviceAmount + taxAmount).clamp(0, 999999999);
+    final total = (subtotal - discountAmount).clamp(0, 999999999);
     return CartTotals(
       subtotal: subtotal,
       discountAmount: discountAmount,
-      serviceAmount: serviceAmount,
-      taxAmount: taxAmount,
+      serviceAmount: 0,
+      taxAmount: 0,
       total: total,
     );
   }
@@ -201,11 +419,73 @@ class PosController extends ChangeNotifier {
     return null;
   }
 
-  // Shift switcher (for interactive UI testing)
-  void toggleShift() {
-    _activeShiftId = _activeShiftId == 'shift-1' ? 'shift-2' : 'shift-1';
+  // Customer Management (in-memory UI)
+  void selectCustomer(Customer? customer) {
+    _selectedCustomer = customer;
     notifyListeners();
-    showToast('Beralih ke ${activeShift.fullLabel} • Kasir ${activeShift.defaultCashier}');
+  }
+
+  Customer saveCustomer({
+    String? editId,
+    required String name,
+    String phone = '',
+    String address = '',
+    String note = '',
+    bool selectAfterSave = true,
+  }) {
+    final cleanName = name.trim();
+    if (editId != null && editId.isNotEmpty) {
+      final idx = _customers.indexWhere((c) => c.id == editId);
+      if (idx != -1) {
+        final updated = _customers[idx].copyWith(
+          name: cleanName,
+          phone: phone.trim(),
+          address: address.trim(),
+          note: note.trim(),
+        );
+        _customers[idx] = updated;
+        if (_selectedCustomer?.id == editId || selectAfterSave) {
+          _selectedCustomer = updated;
+        }
+        notifyListeners();
+        showToast('Data pelanggan "$cleanName" diperbarui');
+        return updated;
+      }
+    }
+
+    final created = Customer(
+      id: 'cust-${DateTime.now().millisecondsSinceEpoch}',
+      name: cleanName,
+      phone: phone.trim(),
+      address: address.trim(),
+      note: note.trim(),
+    );
+    _customers.insert(0, created);
+    if (selectAfterSave) {
+      _selectedCustomer = created;
+    }
+    notifyListeners();
+    showToast('Pelanggan "$cleanName" ditambahkan');
+    return created;
+  }
+
+  void setTransactionNote(String note) {
+    if (_transactionNote == note) return;
+    _transactionNote = note;
+    notifyListeners();
+  }
+
+  void setPaymentMethodOption(PaymentMethodOption option) {
+    if (_selectedPaymentMethodId == option.id) return;
+    _selectedPaymentMethodId = option.id;
+    notifyListeners();
+  }
+
+  void selectPaymentMethodByIndex(int index) {
+    if (index < 0 || index >= _paymentMethods.length) return;
+    final opt = _paymentMethods[index];
+    setPaymentMethodOption(opt);
+    showToast('Metode bayar: ${opt.name}');
   }
 
   // Customizable keyboard shortcuts
@@ -332,16 +612,6 @@ class PosController extends ChangeNotifier {
     removeCartItem(item.productId);
   }
 
-  void toggleDiscountMode() {
-    if (!_discount.enabled) {
-      enableDiscount();
-      return;
-    }
-    setDiscountMode(
-      _discount.mode == DiscountMode.rp ? DiscountMode.pct : DiscountMode.rp,
-    );
-  }
-
   // Catalog filters
   void setCategory(String categoryId) {
     if (_activeCategory == categoryId) return;
@@ -377,33 +647,7 @@ class PosController extends ChangeNotifier {
     notifyListeners();
   }
 
-  // Customer & payment & discount
-  void setCustomerName(String name) {
-    _customerName = name;
-    notifyListeners();
-  }
-
-  void setPaymentMethod(PaymentMethod method) {
-    if (_paymentMethod == method) return;
-    _paymentMethod = method;
-    notifyListeners();
-  }
-
-  void enableDiscount() {
-    _discount = _discount.copyWith(enabled: true);
-    notifyListeners();
-  }
-
-  void setDiscountMode(DiscountMode mode) {
-    _discount = _discount.copyWith(mode: mode);
-    notifyListeners();
-  }
-
-  void setDiscountValue(double value) {
-    _discount = _discount.copyWith(value: value < 0 ? 0 : value);
-    notifyListeners();
-  }
-
+  // Discount only (API v1)
   void removeDiscount() {
     _discount = const DiscountState();
     notifyListeners();
@@ -421,31 +665,15 @@ class PosController extends ChangeNotifier {
       mode: mode,
       value: enabled ? safeVal : 0,
     );
-    switch (tab) {
-      case ChargeTab.discount:
-        _discount = next;
-        break;
-      case ChargeTab.tax:
-        _tax = next;
-        break;
-      case ChargeTab.service:
-        _service = next;
-        break;
+    if (tab == ChargeTab.discount) {
+      _discount = next;
     }
     notifyListeners();
   }
 
   void removeCharge(ChargeTab tab) {
-    switch (tab) {
-      case ChargeTab.discount:
-        _discount = const DiscountState();
-        break;
-      case ChargeTab.tax:
-        _tax = const DiscountState(mode: DiscountMode.pct);
-        break;
-      case ChargeTab.service:
-        _service = const DiscountState(mode: DiscountMode.pct);
-        break;
+    if (tab == ChargeTab.discount) {
+      _discount = const DiscountState();
     }
     notifyListeners();
   }
@@ -575,7 +803,8 @@ class PosController extends ChangeNotifier {
   void resetCurrentCart({bool silent = true}) {
     _cart.clear();
     _selectedCartProductId = null;
-    _customerName = '';
+    _selectedCustomer = null;
+    _transactionNote = '';
     _discount = const DiscountState();
     _tax = const DiscountState(mode: DiscountMode.pct);
     _service = const DiscountState(mode: DiscountMode.pct);
@@ -653,26 +882,36 @@ class PosController extends ChangeNotifier {
 
     _triggerScannerFlash(ScannerFlashState.error);
     notifyListeners();
+    final allowRegister = isAdmin && onUnknownBarcodeRegister != null;
     showToast(
-      'Barcode "$code" belum terdaftar',
+      allowRegister
+          ? 'Barcode "$code" belum terdaftar'
+          : 'Barcode "$code" tidak ditemukan di katalog kios',
       isError: true,
-      duration: const Duration(milliseconds: 4500),
-      actionLabel: onUnknownBarcodeRegister != null ? 'Daftarkan Produk' : null,
-      onAction: onUnknownBarcodeRegister != null
-          ? () => onUnknownBarcodeRegister(code)
-          : null,
+      duration: const Duration(milliseconds: 4000),
+      actionLabel: allowRegister ? 'Daftarkan Produk' : null,
+      onAction: allowRegister ? () => onUnknownBarcodeRegister(code) : null,
     );
     return false;
   }
 
-  // Checkout (in-memory only)
+  // Checkout (in-memory UI prototype)
   TransactionRecord? completeSale({
+    required PaymentMethodOption method,
     required int paidAmount,
     String transferReference = '',
   }) {
     if (_cart.isEmpty) return null;
+    if (_connectionStatus == ConnectionStatus.offline) {
+      showToast(
+        'Sedang offline — aktifkan koneksi terlebih dahulu untuk menyelesaikan transaksi',
+        isError: true,
+      );
+      return null;
+    }
+
     final t = totals;
-    final isCash = _paymentMethod == PaymentMethod.tunai;
+    final isCash = method.isCash;
     final finalPaid = isCash ? paidAmount : t.total;
 
     if (isCash && finalPaid < t.total) {
@@ -680,33 +919,34 @@ class PosController extends ChangeNotifier {
       return null;
     }
 
-    final shift = activeShift;
+    final kios = _activeKios ?? _kiosList.first;
     final trx = TransactionRecord(
       id: currentOrderCode,
       timestamp: DateTime.now(),
+      kiosId: kios.id,
+      kiosName: kios.name,
+      cashierId: cashierId,
       cashierName: cashierName,
-      shiftId: shift.id,
-      shiftLabel: shift.fullLabel,
-      customerName:
-          _customerName.trim().isEmpty ? 'Pelanggan Umum' : _customerName.trim(),
+      customerId: _selectedCustomer?.id,
+      customerName: customerDisplayName,
+      note: _transactionNote.trim(),
       items: List<CartItem>.from(_cart),
       subtotal: t.subtotal,
       discountAmount: t.discountAmount,
-      serviceAmount: t.serviceAmount,
-      taxAmount: t.taxAmount,
       total: t.total,
-      paymentMethod: _paymentMethod,
+      paymentMethodId: method.id,
+      paymentMethodName: method.name,
+      paymentAccountNumber: method.accountNumber,
+      isCashPayment: isCash,
       paidAmount: finalPaid,
       changeAmount: isCash ? finalPaid - t.total : 0,
-      reference: _paymentMethod == PaymentMethod.transfer
-          ? transferReference.trim()
-          : '',
+      reference: !isCash ? transferReference.trim() : '',
     );
 
     _transactions.insert(0, trx);
     _trxCounter += 1;
 
-    // Deduct sold quantities from in-memory stock & log mutation
+    // Update visible in-memory stock after sale
     for (final sold in trx.items) {
       final pIdx = _products.indexWhere((p) => p.id == sold.productId);
       if (pIdx != -1) {
@@ -738,22 +978,23 @@ class PosController extends ChangeNotifier {
     return trx;
   }
 
-  // Hold & Resume orders (in-memory)
+  // Hold & Resume orders (in-memory, scoped per kios)
   void holdCurrentOrder() {
     if (_cart.isEmpty) {
       showToast('Keranjang masih kosong, tidak ada pesanan untuk ditahan');
       return;
     }
 
+    final kiosId = _activeKios?.id ?? _kiosList.first.id;
     final draft = HeldOrder(
       id: 'HOLD-${DateTime.now().millisecondsSinceEpoch}',
       savedAt: DateTime.now(),
-      customerName:
-          _customerName.trim().isEmpty ? 'Pelanggan Umum' : _customerName.trim(),
+      kiosId: kiosId,
+      customerId: _selectedCustomer?.id,
+      customerName: customerDisplayName,
+      note: _transactionNote.trim(),
       items: List<CartItem>.from(_cart),
       discount: _discount,
-      tax: _tax,
-      service: _service,
       total: totals.total,
     );
 
@@ -770,11 +1011,16 @@ class PosController extends ChangeNotifier {
     _cart
       ..clear()
       ..addAll(draft.items);
-    _customerName =
-        draft.customerName == 'Pelanggan Umum' ? '' : draft.customerName;
+    if (draft.customerId != null) {
+      _selectedCustomer = _customers.cast<Customer?>().firstWhere(
+            (c) => c?.id == draft.customerId,
+            orElse: () => null,
+          );
+    } else {
+      _selectedCustomer = null;
+    }
+    _transactionNote = draft.note;
     _discount = draft.discount;
-    _tax = draft.tax;
-    _service = draft.service;
     notifyListeners();
     showToast('Melanjutkan pesanan ${draft.customerName}');
   }
@@ -784,7 +1030,7 @@ class PosController extends ChangeNotifier {
     notifyListeners();
   }
 
-  // Add / Edit product (in-memory)
+  // Admin-only Add / Edit / Toggle / Delete product (in-memory)
   void saveProduct({
     String? editId,
     required String name,
@@ -796,8 +1042,13 @@ class PosController extends ChangeNotifier {
     String sku = '',
     String image = '',
   }) {
-    final cleanUnit =
-        saleType == SaleType.weight ? 'kg' : (unit.trim().isEmpty ? 'pcs' : unit.trim());
+    if (!isAdmin) {
+      showToast('Hanya role Admin yang dapat mengelola master produk', isError: true);
+      return;
+    }
+    final cleanUnit = saleType == SaleType.weight
+        ? 'kg'
+        : (unit.trim().isEmpty ? 'pcs' : unit.trim());
 
     if (editId != null && editId.isNotEmpty) {
       final idx = _products.indexWhere((p) => p.id == editId);
@@ -852,10 +1103,11 @@ class PosController extends ChangeNotifier {
 
     _products.insert(0, newProduct);
     notifyListeners();
-    showToast('Produk "$name" berhasil ditambahkan (sementara)');
+    showToast('Produk "$name" berhasil ditambahkan');
   }
 
   void toggleProductActive(String productId) {
+    if (!isAdmin) return;
     final idx = _products.indexWhere((p) => p.id == productId);
     if (idx == -1) return;
     final p = _products[idx];
@@ -870,20 +1122,26 @@ class PosController extends ChangeNotifier {
   }
 
   void deleteProduct(String productId) {
+    if (!isAdmin) return;
     final idx = _products.indexWhere((p) => p.id == productId);
     if (idx == -1) return;
     final removed = _products.removeAt(idx);
     _cart.removeWhere((c) => c.productId == productId);
     notifyListeners();
-    showToast('Produk "${removed.name}" dihapus dari daftar');
+    showToast('Produk "${removed.name}" dihapus dari master produk');
   }
 
+  // Admin-only Kios Stock Adjustment (in-memory)
   void adjustStock({
     required String productId,
     required StockMutationType type,
     required double value,
     String note = '',
   }) {
+    if (!isAdmin) {
+      showToast('Hanya role Admin yang dapat mengubah stok kios', isError: true);
+      return;
+    }
     final idx = _products.indexWhere((p) => p.id == productId);
     if (idx == -1) return;
     final prod = _products[idx];
@@ -935,12 +1193,13 @@ class PosController extends ChangeNotifier {
   }
 
   void clearStockLogs() {
+    if (!isAdmin) return;
     _stockLogs.clear();
     notifyListeners();
     showToast('Riwayat mutasi stok dibersihkan');
   }
 
-  // Warehouse Request & Warehouse Stock Actions (in-memory)
+  // Warehouse Request & Warehouse Stock Actions (in-memory; Kasir & Admin can request)
   void createWarehouseRequest({
     required List<WarehouseRequestItem> items,
     required RequestPriority priority,
@@ -960,7 +1219,7 @@ class PosController extends ChangeNotifier {
         status: RequestStatus.pending,
         items: List<WarehouseRequestItem>.from(items),
         note: note.trim().isEmpty
-            ? 'Permintaan pengisian stok toko dari $cashierName'
+            ? 'Permintaan pengisian stok kios dari $cashierName'
             : note.trim(),
       ),
     );
@@ -985,7 +1244,6 @@ class PosController extends ChangeNotifier {
 
     _warehouseRequests[idx] = req.copyWith(status: RequestStatus.received);
 
-    // Apply received goods: store stock increases, warehouse stock decreases
     for (final item in req.items) {
       final pIdx = _products.indexWhere((p) => p.id == item.productId);
       if (pIdx != -1) {
@@ -1021,7 +1279,7 @@ class PosController extends ChangeNotifier {
     }
 
     notifyListeners();
-    showToast('${req.id} diterima! Stok toko bertambah otomatis');
+    showToast('${req.id} diterima! Stok kios bertambah otomatis');
   }
 
   void cancelWarehouseRequest(String requestId) {
@@ -1033,6 +1291,7 @@ class PosController extends ChangeNotifier {
   }
 
   void addWarehouseStock(String productId, double delta) {
+    if (!isAdmin) return;
     final idx = _products.indexWhere((p) => p.id == productId);
     if (idx == -1) return;
     final prod = _products[idx];
@@ -1106,6 +1365,7 @@ class PosController extends ChangeNotifier {
   void dispose() {
     _flashTimer?.cancel();
     _highlightTimer?.cancel();
+    _syncTimer?.cancel();
     for (final timer in _toastTimers.values) {
       timer.cancel();
     }

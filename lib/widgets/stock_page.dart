@@ -12,11 +12,15 @@ class StockPage extends StatefulWidget {
   final PosController controller;
   final void Function(Product product, StockMutationType initialType)
       onOpenAdjustStock;
+  final ValueChanged<Product> onRequestFromWarehouse;
+  final VoidCallback onOpenCriticalRequest;
 
   const StockPage({
     super.key,
     required this.controller,
     required this.onOpenAdjustStock,
+    required this.onRequestFromWarehouse,
+    required this.onOpenCriticalRequest,
   });
 
   @override
@@ -25,7 +29,7 @@ class StockPage extends StatefulWidget {
 
 class _StockPageState extends State<StockPage> {
   final TextEditingController _searchCtrl = TextEditingController();
-  int _tabIndex = 0; // 0 = Stok Produk, 1 = Riwayat Mutasi
+  int _tabIndex = 0; // 0 = Stok Kios, 1 = Riwayat Mutasi (Admin)
   String _searchQuery = '';
   String _statusFilter = 'all'; // 'all' | 'safe' | 'low' | 'empty'
 
@@ -55,7 +59,6 @@ class _StockPageState extends State<StockPage> {
       return true;
     }).toList();
 
-    // Sort critical stock (empty -> low -> safe) first for instant visibility
     list.sort((a, b) {
       int rank(StockStatus s) =>
           s == StockStatus.empty ? 0 : (s == StockStatus.low ? 1 : 2);
@@ -68,7 +71,9 @@ class _StockPageState extends State<StockPage> {
 
   @override
   Widget build(BuildContext context) {
-    final all = widget.controller.products;
+    final ctrl = widget.controller;
+    final isAdmin = ctrl.isAdmin;
+    final all = ctrl.products;
     final safeCount =
         all.where((p) => p.stockStatus == StockStatus.safe).length;
     final lowCount = all.where((p) => p.stockStatus == StockStatus.low).length;
@@ -79,8 +84,9 @@ class _StockPageState extends State<StockPage> {
       (sum, p) => sum + (p.stock * p.price).round(),
     );
 
+    final effectiveTab = isAdmin ? _tabIndex : 0;
     final filtered = _filteredProducts(all);
-    final logs = widget.controller.stockLogs;
+    final logs = ctrl.stockLogs;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(22, 18, 22, 16),
@@ -108,7 +114,7 @@ class _StockPageState extends State<StockPage> {
                   iconColor: PosColors.amber,
                   label: 'Stok Menipis',
                   value: '$lowCount produk',
-                  sub: 'Segera jadwalkan restok',
+                  sub: 'Perlu pengisian dari gudang',
                   highlightColor: lowCount > 0 ? PosColors.amber : null,
                 ),
               ),
@@ -120,7 +126,7 @@ class _StockPageState extends State<StockPage> {
                   iconColor: PosColors.danger,
                   label: 'Stok Habis',
                   value: '$emptyCount produk',
-                  sub: 'Perlu restok segera',
+                  sub: 'Tidak tersedia di display',
                   highlightColor: emptyCount > 0 ? PosColors.danger : null,
                 ),
               ),
@@ -132,7 +138,7 @@ class _StockPageState extends State<StockPage> {
                   iconColor: const Color(0xFF1D4ED8),
                   label: 'Nilai Persediaan',
                   value: formatRupiah(totalInventoryValue),
-                  sub: 'Estimasi nilai jual aktif',
+                  sub: ctrl.activeKios?.name ?? 'Estimasi nilai kios',
                   highlightColor: PosColors.primary,
                 ),
               ),
@@ -151,7 +157,7 @@ class _StockPageState extends State<StockPage> {
               clipBehavior: Clip.hardEdge,
               child: Column(
                 children: [
-                  // Top Tab & Filter Bar
+                  // Filter & Role Tab Bar
                   Container(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                     decoration: const BoxDecoration(
@@ -159,33 +165,33 @@ class _StockPageState extends State<StockPage> {
                     ),
                     child: Row(
                       children: [
-                        // Sub-view Switcher: Stok Produk vs Riwayat Mutasi
-                        Container(
-                          padding: const EdgeInsets.all(3),
-                          decoration: BoxDecoration(
-                            color: PosColors.surfaceSubtle,
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: PosColors.border),
+                        if (isAdmin) ...[
+                          Container(
+                            padding: const EdgeInsets.all(3),
+                            decoration: BoxDecoration(
+                              color: PosColors.surfaceSubtle,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: PosColors.border),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                _ViewTabBtn(
+                                  label: 'Stok Kios (${all.length})',
+                                  active: effectiveTab == 0,
+                                  onTap: () => setState(() => _tabIndex = 0),
+                                ),
+                                _ViewTabBtn(
+                                  label: 'Riwayat Mutasi (${logs.length})',
+                                  active: effectiveTab == 1,
+                                  onTap: () => setState(() => _tabIndex = 1),
+                                ),
+                              ],
+                            ),
                           ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              _ViewTabBtn(
-                                label: 'Stok Produk (${all.length})',
-                                active: _tabIndex == 0,
-                                onTap: () => setState(() => _tabIndex = 0),
-                              ),
-                              _ViewTabBtn(
-                                label: 'Riwayat Mutasi (${logs.length})',
-                                active: _tabIndex == 1,
-                                onTap: () => setState(() => _tabIndex = 1),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 14),
-
-                        if (_tabIndex == 0) ...[
+                          const SizedBox(width: 12),
+                        ],
+                        if (effectiveTab == 0) ...[
                           Expanded(
                             child: SizedBox(
                               height: 38,
@@ -201,7 +207,7 @@ class _StockPageState extends State<StockPage> {
                                     size: 17,
                                     color: PosColors.textMuted,
                                   ),
-                                  hintText: 'Cari produk atau SKU...',
+                                  hintText: 'Cari produk, SKU, atau barcode...',
                                   hintStyle: const TextStyle(
                                     color: PosColors.textMuted,
                                     fontSize: 12.5,
@@ -231,7 +237,7 @@ class _StockPageState extends State<StockPage> {
                           ),
                           const SizedBox(width: 10),
                           _StatusPill(
-                            label: 'Semua',
+                            label: 'Semua (${all.length})',
                             active: _statusFilter == 'all',
                             onTap: () => setState(() => _statusFilter = 'all'),
                           ),
@@ -256,47 +262,80 @@ class _StockPageState extends State<StockPage> {
                             onTap: () =>
                                 setState(() => _statusFilter = 'empty'),
                           ),
+                          const SizedBox(width: 10),
+                          PosSecondaryBtn(
+                            label: 'Segarkan',
+                            icon: Icons.refresh_rounded,
+                            onTap: () => ctrl.simulateRefresh(
+                              label: 'Data stok kios berhasil disinkronkan',
+                            ),
+                          ),
+                          if (!isAdmin && lowCount + emptyCount > 0) ...[
+                            const SizedBox(width: 8),
+                            PosPrimaryBtn(
+                              label: 'Minta Kritis',
+                              icon: Icons.local_shipping_outlined,
+                              onTap: widget.onOpenCriticalRequest,
+                            ),
+                          ],
                         ] else ...[
                           const Spacer(),
-                          if (logs.isNotEmpty)
+                          PosSecondaryBtn(
+                            label: 'Segarkan',
+                            icon: Icons.refresh_rounded,
+                            onTap: () => ctrl.simulateRefresh(
+                              label: 'Data stok kios berhasil disinkronkan',
+                            ),
+                          ),
+                          if (logs.isNotEmpty) ...[
+                            const SizedBox(width: 8),
                             PosGhostBtn(
                               label: 'Bersihkan Riwayat',
-                              onTap: widget.controller.clearStockLogs,
+                              onTap: ctrl.clearStockLogs,
                             ),
+                          ],
                         ],
                       ],
                     ),
                   ),
 
-                  // Body Content
-                  if (_tabIndex == 0) ...[
-                    // Stock Table Header
+                  if (effectiveTab == 0) ...[
+                    // Table Header
                     Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 18,
                         vertical: 10,
                       ),
                       color: PosColors.surfaceSubtle,
-                      child: const Row(
+                      child: Row(
                         children: [
-                          Expanded(flex: 4, child: _ColHeader('PRODUK')),
-                          Expanded(flex: 2, child: _ColHeader('KATEGORI')),
-                          Expanded(
+                          const Expanded(flex: 4, child: _ColHeader('PRODUK')),
+                          const Expanded(
+                            flex: 2,
+                            child: _ColHeader('KATEGORI'),
+                          ),
+                          const Expanded(
                             flex: 3,
                             child: _ColHeader('TINGKAT STOK & MINIMUM'),
                           ),
-                          SizedBox(width: 100, child: _ColHeader('STATUS')),
+                          const SizedBox(
+                            width: 94,
+                            child: _ColHeader('STATUS'),
+                          ),
                           SizedBox(
-                            width: 204,
+                            width: isAdmin ? 214 : 180,
                             child: Align(
                               alignment: Alignment.centerRight,
-                              child: _ColHeader('AKSI CEPAT'),
+                              child: _ColHeader(
+                                isAdmin ? 'INPUT STOK (ADMIN)' : 'PERMINTAAN',
+                              ),
                             ),
                           ),
                         ],
                       ),
                     ),
                     const Divider(height: 1, color: PosColors.border),
+
                     Expanded(
                       child: filtered.isEmpty
                           ? const Center(
@@ -321,6 +360,7 @@ class _StockPageState extends State<StockPage> {
                                   final p = filtered[index];
                                   return _StockRow(
                                     product: p,
+                                    canInputStock: isAdmin,
                                     onQuickRestock: () =>
                                         widget.onOpenAdjustStock(
                                       p,
@@ -330,13 +370,15 @@ class _StockPageState extends State<StockPage> {
                                       p,
                                       StockMutationType.opname,
                                     ),
+                                    onRequestWarehouse: () =>
+                                        widget.onRequestFromWarehouse(p),
                                   );
                                 },
                               ),
                             ),
                     ),
                   ] else ...[
-                    // Mutation Logs Header
+                    // Admin Mutation Logs
                     Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 18,
@@ -359,7 +401,7 @@ class _StockPageState extends State<StockPage> {
                       child: logs.isEmpty
                           ? const Center(
                               child: Text(
-                                'Belum ada catatan mutasi stok. Coba restok atau transaksi di Kasir.',
+                                'Belum ada catatan mutasi stok kios.',
                                 style: TextStyle(
                                   fontSize: 13.5,
                                   color: PosColors.textSecondary,
@@ -393,13 +435,17 @@ class _StockPageState extends State<StockPage> {
 
 class _StockRow extends StatefulWidget {
   final Product product;
+  final bool canInputStock;
   final VoidCallback onQuickRestock;
   final VoidCallback onAdjust;
+  final VoidCallback onRequestWarehouse;
 
   const _StockRow({
     required this.product,
+    required this.canInputStock,
     required this.onQuickRestock,
     required this.onAdjust,
+    required this.onRequestWarehouse,
   });
 
   @override
@@ -477,7 +523,7 @@ class _StockRowState extends State<_StockRow> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        '${p.sku} • ${formatRupiah(p.price)}/${p.unit}',
+                        '${p.sku} • Gudang: ${formatCleanDecimal(p.warehouseStock)} ${p.unit}',
                         overflow: TextOverflow.ellipsis,
                         style: PosTheme.monoStyle(
                           fontSize: 11,
@@ -497,10 +543,7 @@ class _StockRowState extends State<_StockRow> {
             child: Align(
               alignment: Alignment.centerLeft,
               child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 9,
-                  vertical: 4,
-                ),
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                 decoration: BoxDecoration(
                   color: catStyle.bg,
                   borderRadius: BorderRadius.circular(999),
@@ -518,7 +561,6 @@ class _StockRowState extends State<_StockRow> {
             ),
           ),
 
-          // Stock Level + Zero-Clip Lightweight Progress Bar
           Expanded(
             flex: 3,
             child: Padding(
@@ -570,16 +612,12 @@ class _StockRowState extends State<_StockRow> {
             ),
           ),
 
-          // Status Badge
           SizedBox(
-            width: 100,
+            width: 94,
             child: Align(
               alignment: Alignment.centerLeft,
               child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 9,
-                  vertical: 4,
-                ),
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                 decoration: BoxDecoration(
                   color: statusBg,
                   borderRadius: BorderRadius.circular(999),
@@ -596,24 +634,32 @@ class _StockRowState extends State<_StockRow> {
             ),
           ),
 
-          // Quick Actions (lightweight desktop pills)
+          // Role-based Actions: Admin can input stock (+ Restok / Atur); Kasir requests from Warehouse
           SizedBox(
-            width: 204,
+            width: widget.canInputStock ? 214 : 180,
             child: Row(
               mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                _QuickRowPillBtn(
-                  label: '+ Restok',
-                  isPrimary: true,
-                  onTap: widget.onQuickRestock,
-                ),
-                const SizedBox(width: 6),
-                _QuickRowPillBtn(
-                  label: 'Atur',
-                  isPrimary: false,
-                  onTap: widget.onAdjust,
-                ),
-              ],
+              children: widget.canInputStock
+                  ? [
+                      _QuickRowPillBtn(
+                        label: '+ Restok',
+                        isPrimary: true,
+                        onTap: widget.onQuickRestock,
+                      ),
+                      const SizedBox(width: 6),
+                      _QuickRowPillBtn(
+                        label: 'Atur',
+                        isPrimary: false,
+                        onTap: widget.onAdjust,
+                      ),
+                    ]
+                  : [
+                      _QuickRowPillBtn(
+                        label: 'Minta Gudang',
+                        isPrimary: true,
+                        onTap: widget.onRequestWarehouse,
+                      ),
+                    ],
             ),
           ),
         ],
@@ -728,87 +774,88 @@ class _MutationLogRow extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 18),
         child: Row(
-        children: [
-          SizedBox(
-            width: 120,
-            child: Text(
-              formatReceiptDate(log.timestamp),
-              style: PosTheme.monoStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w500,
-                color: PosColors.textSecondary,
-              ),
-            ),
-          ),
-          Expanded(
-            flex: 3,
-            child: Text(
-              log.productName,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-                color: PosColors.text,
-              ),
-            ),
-          ),
-          SizedBox(
-            width: 140,
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: badgeBg,
-                  borderRadius: BorderRadius.circular(999),
+          children: [
+            SizedBox(
+              width: 120,
+              child: Text(
+                formatReceiptDate(log.timestamp),
+                style: PosTheme.monoStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
+                  color: PosColors.textSecondary,
                 ),
-                child: Text(
-                  log.type.label,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: badgeFg,
+              ),
+            ),
+            Expanded(
+              flex: 3,
+              child: Text(
+                log.productName,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: PosColors.text,
+                ),
+              ),
+            ),
+            SizedBox(
+              width: 140,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: badgeBg,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    log.type.label,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: badgeFg,
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-          SizedBox(
-            width: 110,
-            child: Text(
-              '$deltaPrefix${formatCleanDecimal(log.delta)} ${log.unit}',
-              style: PosTheme.numStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w800,
-                color: isPositive
-                    ? PosColors.primary
-                    : (isNegative ? PosColors.danger : PosColors.text),
+            SizedBox(
+              width: 110,
+              child: Text(
+                '$deltaPrefix${formatCleanDecimal(log.delta)} ${log.unit}',
+                style: PosTheme.numStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w800,
+                  color: isPositive
+                      ? PosColors.primary
+                      : (isNegative ? PosColors.danger : PosColors.text),
+                ),
               ),
             ),
-          ),
-          SizedBox(
-            width: 100,
-            child: Text(
-              '${formatCleanDecimal(log.afterStock)} ${log.unit}',
-              style: PosTheme.numStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w700,
+            SizedBox(
+              width: 100,
+              child: Text(
+                '${formatCleanDecimal(log.afterStock)} ${log.unit}',
+                style: PosTheme.numStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
-          ),
-          Expanded(
-            flex: 3,
-            child: Text(
-              log.note,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 12.5,
-                color: PosColors.textSecondary,
+            Expanded(
+              flex: 3,
+              child: Text(
+                log.note,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: PosColors.textSecondary,
+                ),
               ),
             ),
-          ),
-        ],
-      ),
+          ],
+        ),
       ),
     );
   }
@@ -908,23 +955,23 @@ class _ViewTabBtn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(7),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 130),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-        decoration: BoxDecoration(
-          color: active ? PosColors.surface : Colors.transparent,
-          borderRadius: BorderRadius.circular(7),
-          boxShadow: active ? PosTheme.shadowSm : null,
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w700,
-            color: active ? PosColors.primary : PosColors.textSecondary,
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+          decoration: BoxDecoration(
+            color: active ? PosColors.primary : Colors.transparent,
+            borderRadius: BorderRadius.circular(7),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: active ? Colors.white : PosColors.textSecondary,
+            ),
           ),
         ),
       ),
@@ -948,25 +995,26 @@ class _StatusPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final activeBg = accentColor ?? PosColors.primary;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(999),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 130),
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-        decoration: BoxDecoration(
-          color: active ? activeBg : PosColors.surfaceSubtle,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-            color: active ? activeBg : PosColors.border,
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          height: 34,
+          padding: const EdgeInsets.symmetric(horizontal: 11),
+          decoration: BoxDecoration(
+            color: active ? activeBg : PosColors.surfaceSubtle,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: active ? activeBg : PosColors.border),
           ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
-            color: active ? Colors.white : PosColors.textSecondary,
+          alignment: Alignment.center,
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: active ? Colors.white : PosColors.textSecondary,
+            ),
           ),
         ),
       ),

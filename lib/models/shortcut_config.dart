@@ -28,11 +28,6 @@ enum PosShortcutAction {
     label: 'Timbang Produk Disorot',
     description: 'Buka modal timbangan pada produk yang dipilih',
   ),
-  editSelectedProduct(
-    group: ShortcutGroup.catalog,
-    label: 'Edit Produk Disorot',
-    description: 'Buka form edit produk yang sedang dipilih',
-  ),
   toggleWeightedOnly(
     group: ShortcutGroup.catalog,
     label: 'Toggle Khusus Timbangan',
@@ -84,18 +79,13 @@ enum PosShortcutAction {
   ),
   focusCustomer(
     group: ShortcutGroup.cart,
-    label: 'Isi Nama Pelanggan',
-    description: 'Fokus ke kolom nama pelanggan / catatan',
+    label: 'Pilih / Kelola Customer',
+    description: 'Buka modal pemilih customer (default Pelanggan Umum)',
   ),
   focusDiscount(
     group: ShortcutGroup.cart,
-    label: 'Tambah / Fokus Diskon',
-    description: 'Aktifkan dan fokus ke input diskon',
-  ),
-  toggleDiscountMode(
-    group: ShortcutGroup.cart,
-    label: 'Ganti Mode Diskon (Rp / %)',
-    description: 'Ubah mode diskon antara Rupiah dan Persen',
+    label: 'Atur Diskon Belanja',
+    description: 'Buka pop-up pengaturan diskon transaksi',
   ),
   removeDiscount(
     group: ShortcutGroup.cart,
@@ -122,21 +112,6 @@ enum PosShortcutAction {
     label: 'Hapus Item Keranjang Aktif',
     description: 'Hapus baris yang sedang terpilih di keranjang',
   ),
-  payTunai(
-    group: ShortcutGroup.cart,
-    label: 'Metode Bayar: Tunai',
-    description: 'Pilih pembayaran tunai di keranjang',
-  ),
-  payQris(
-    group: ShortcutGroup.cart,
-    label: 'Metode Bayar: QRIS',
-    description: 'Pilih pembayaran QRIS di keranjang',
-  ),
-  payTransfer(
-    group: ShortcutGroup.cart,
-    label: 'Metode Bayar: Transfer',
-    description: 'Pilih pembayaran Transfer / Debit',
-  ),
 
   // Cashier Actions
   holdOrder(
@@ -151,23 +126,23 @@ enum PosShortcutAction {
   ),
   openHistory(
     group: ShortcutGroup.actions,
-    label: 'Riwayat Transaksi Hari Ini',
-    description: 'Buka modal rekap & riwayat shift',
+    label: 'Riwayat Transaksi',
+    description: 'Buka modal riwayat, filter tanggal & pencarian struk',
   ),
-  openAddProduct(
+  openKiosPicker(
     group: ShortcutGroup.actions,
-    label: 'Tambah Produk Baru',
-    description: 'Buka form tambah produk ke katalog',
+    label: 'Ganti Kios Aktif',
+    description: 'Buka dialog pemilihan kios aktif',
   ),
   openScanner(
     group: ShortcutGroup.actions,
     label: 'Pengaturan & Tes Scanner',
     description: 'Buka modal barcode scanner',
   ),
-  toggleShift(
+  openAccount(
     group: ShortcutGroup.actions,
-    label: 'Ganti Shift Kasir',
-    description: 'Beralih antara Shift 1 (Pagi) dan Shift 2 (Sore)',
+    label: 'Menu Akun Saya',
+    description: 'Info pegawai, ganti password, dan logout',
   ),
   clearCart(
     group: ShortcutGroup.actions,
@@ -180,35 +155,35 @@ enum PosShortcutAction {
     description: 'Buka modal atur & kustomisasi shortcut',
   ),
 
-  // Navigation
+  // Navigation (6 active pages: Kasir, Produk, Stok, Permintaan Gudang, Stok Gudang, Laporan)
   navPos(
     group: ShortcutGroup.navigation,
-    label: 'Menu: Kasir (POS)',
+    label: 'Menu: Kasir Kios (POS)',
     description: 'Pindah ke halaman utama Kasir',
   ),
   navProducts(
     group: ShortcutGroup.navigation,
-    label: 'Menu: Data Produk',
-    description: 'Pindah ke halaman manajemen produk',
+    label: 'Menu: Cek Produk Kios',
+    description: 'Pindah ke halaman cek harga & katalog kios',
   ),
   navStock(
     group: ShortcutGroup.navigation,
-    label: 'Menu: Data Stok Toko',
-    description: 'Pindah ke halaman stok & mutasi toko',
+    label: 'Menu: Stok Kios',
+    description: 'Pindah ke halaman stok kios (input stok khusus Admin)',
   ),
   navWarehouseRequests(
     group: ShortcutGroup.navigation,
     label: 'Menu: Permintaan Gudang',
-    description: 'Pindah ke halaman permintaan barang ke gudang',
+    description: 'Pindah ke halaman permintaan barang dari gudang',
   ),
   navWarehouseStock(
     group: ShortcutGroup.navigation,
     label: 'Menu: Stok Gudang Pusat',
-    description: 'Pindah ke halaman stok gudang',
+    description: 'Pindah ke halaman pantau stok gudang pusat',
   ),
   navDailyReport(
     group: ShortcutGroup.navigation,
-    label: 'Menu: Laporan Harian',
+    label: 'Menu: Laporan Kasir Harian',
     description: 'Pindah ke halaman laporan transaksi harian',
   );
 
@@ -252,7 +227,6 @@ class ShortcutCombo {
       key == LogicalKeyboardKey.f11 ||
       key == LogicalKeyboardKey.f12;
 
-  /// Safe to trigger even while cursor is inside a TextField
   bool get worksWhileTyping => ctrl || alt || isFunctionKey;
 
   bool matches(KeyEvent event, HardwareKeyboard hw) {
@@ -262,22 +236,22 @@ class ShortcutCombo {
 
     final k = event.logicalKey;
 
-    // Allow '+' / '=' / Numpad '+' interchangeably when bound to equal/add
-    if (!ctrl && !alt && (key == LogicalKeyboardKey.equal || key == LogicalKeyboardKey.add)) {
+    if (!ctrl &&
+        !alt &&
+        (key == LogicalKeyboardKey.equal || key == LogicalKeyboardKey.add)) {
       return k == LogicalKeyboardKey.equal ||
           k == LogicalKeyboardKey.add ||
           k == LogicalKeyboardKey.numpadAdd;
     }
 
-    // Allow '-' / Numpad '-' interchangeably when bound to minus
     if (!ctrl && !alt && key == LogicalKeyboardKey.minus) {
       return k == LogicalKeyboardKey.minus ||
           k == LogicalKeyboardKey.numpadSubtract;
     }
 
-    // Allow Enter / Numpad Enter interchangeably
     if (key == LogicalKeyboardKey.enter &&
-        (k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter)) {
+        (k == LogicalKeyboardKey.enter ||
+            k == LogicalKeyboardKey.numpadEnter)) {
       return shift == hw.isShiftPressed;
     }
 
@@ -317,7 +291,8 @@ class ShortcutCombo {
   }
 
   static String keyLabel(LogicalKeyboardKey key) {
-    if (key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.numpadEnter) {
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter) {
       return 'Enter';
     }
     if (key == LogicalKeyboardKey.space) return 'Space';
@@ -325,10 +300,13 @@ class ShortcutCombo {
     if (key == LogicalKeyboardKey.backspace) return 'Bksp';
     if (key == LogicalKeyboardKey.escape) return 'Esc';
     if (key == LogicalKeyboardKey.tab) return 'Tab';
-    if (key == LogicalKeyboardKey.equal || key == LogicalKeyboardKey.add || key == LogicalKeyboardKey.numpadAdd) {
+    if (key == LogicalKeyboardKey.equal ||
+        key == LogicalKeyboardKey.add ||
+        key == LogicalKeyboardKey.numpadAdd) {
       return '+';
     }
-    if (key == LogicalKeyboardKey.minus || key == LogicalKeyboardKey.numpadSubtract) {
+    if (key == LogicalKeyboardKey.minus ||
+        key == LogicalKeyboardKey.numpadSubtract) {
       return '-';
     }
     if (key == LogicalKeyboardKey.slash) return '/';
@@ -352,8 +330,6 @@ Map<PosShortcutAction, ShortcutCombo> createDefaultShortcuts() {
         const ShortcutCombo(LogicalKeyboardKey.enter),
     PosShortcutAction.weightSelectedProduct:
         const ShortcutCombo(LogicalKeyboardKey.keyW),
-    PosShortcutAction.editSelectedProduct:
-        const ShortcutCombo(LogicalKeyboardKey.keyE),
     PosShortcutAction.toggleWeightedOnly:
         const ShortcutCombo(LogicalKeyboardKey.keyB, alt: true),
     PosShortcutAction.resetFilters:
@@ -377,8 +353,6 @@ Map<PosShortcutAction, ShortcutCombo> createDefaultShortcuts() {
     PosShortcutAction.checkout: const ShortcutCombo(LogicalKeyboardKey.f2),
     PosShortcutAction.focusCustomer: const ShortcutCombo(LogicalKeyboardKey.f3),
     PosShortcutAction.focusDiscount: const ShortcutCombo(LogicalKeyboardKey.f4),
-    PosShortcutAction.toggleDiscountMode:
-        const ShortcutCombo(LogicalKeyboardKey.keyD, alt: true),
     PosShortcutAction.removeDiscount:
         const ShortcutCombo(LogicalKeyboardKey.f4, shift: true),
     PosShortcutAction.increaseQty:
@@ -389,22 +363,16 @@ Map<PosShortcutAction, ShortcutCombo> createDefaultShortcuts() {
         const ShortcutCombo(LogicalKeyboardKey.keyT, alt: true),
     PosShortcutAction.removeCartItem:
         const ShortcutCombo(LogicalKeyboardKey.delete),
-    PosShortcutAction.payTunai:
-        const ShortcutCombo(LogicalKeyboardKey.digit1, alt: true),
-    PosShortcutAction.payQris:
-        const ShortcutCombo(LogicalKeyboardKey.digit2, alt: true),
-    PosShortcutAction.payTransfer:
-        const ShortcutCombo(LogicalKeyboardKey.digit3, alt: true),
 
     // Cashier Actions
     PosShortcutAction.holdOrder: const ShortcutCombo(LogicalKeyboardKey.f5),
     PosShortcutAction.openHeldOrders:
         const ShortcutCombo(LogicalKeyboardKey.f6),
     PosShortcutAction.openHistory: const ShortcutCombo(LogicalKeyboardKey.f7),
-    PosShortcutAction.openAddProduct:
+    PosShortcutAction.openKiosPicker:
         const ShortcutCombo(LogicalKeyboardKey.f8),
     PosShortcutAction.openScanner: const ShortcutCombo(LogicalKeyboardKey.f9),
-    PosShortcutAction.toggleShift: const ShortcutCombo(LogicalKeyboardKey.f10),
+    PosShortcutAction.openAccount: const ShortcutCombo(LogicalKeyboardKey.f10),
     PosShortcutAction.clearCart: const ShortcutCombo(LogicalKeyboardKey.f11),
     PosShortcutAction.openShortcuts:
         const ShortcutCombo(LogicalKeyboardKey.f12),
