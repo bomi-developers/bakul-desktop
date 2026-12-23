@@ -76,6 +76,13 @@ class EmployeeUser {
 
   bool get requiresOpenShift => roleLocationType == 'kios';
 
+  bool get isSuperAdmin {
+    final rn = (roleName ?? '').trim().toLowerCase();
+    return rn.contains('super admin') ||
+        rn == 'super_admin' ||
+        rn == 'superadmin';
+  }
+
   EmployeeUser copyWith({
     String? name,
     String? email,
@@ -140,6 +147,37 @@ class EmployeeUser {
           .toList(),
     );
   }
+}
+
+class RecentLoginAccount {
+  final String identifier; // email or username used to log in
+  final String name;
+  final String roleLabel;
+  final DateTime lastLoginAt;
+
+  const RecentLoginAccount({
+    required this.identifier,
+    required this.name,
+    required this.roleLabel,
+    required this.lastLoginAt,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'identifier': identifier,
+        'name': name,
+        'roleLabel': roleLabel,
+        'lastLoginAt': lastLoginAt.toIso8601String(),
+      };
+
+  factory RecentLoginAccount.fromJson(Map<String, dynamic> json) =>
+      RecentLoginAccount(
+        identifier: (json['identifier'] ?? '').toString(),
+        name: (json['name'] ?? '').toString(),
+        roleLabel: (json['roleLabel'] ?? 'Kasir').toString(),
+        lastLoginAt:
+            DateTime.tryParse((json['lastLoginAt'] ?? '').toString()) ??
+                DateTime.now(),
+      );
 }
 
 class KiosLocation {

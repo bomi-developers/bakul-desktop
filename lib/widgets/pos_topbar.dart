@@ -101,7 +101,7 @@ class _PosTopBarState extends State<PosTopBar>
             AppPage.stock => 'Stok Kios',
             AppPage.warehouseRequests => 'Permintaan Barang Gudang',
             AppPage.warehouseStock => 'Stok Gudang Pusat',
-            AppPage.dailyReport => 'Laporan Kasir Harian',
+            AppPage.dailyReport => 'Laporan Harian',
           };
 
           return Row(

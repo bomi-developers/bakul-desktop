@@ -108,6 +108,10 @@ abstract class LocalStorage {
 
   Future<List<WarehouseRequest>> loadPendingRequests();
   Future<void> savePendingRequests(List<WarehouseRequest> items);
+
+  // Recent Login History (never stores passwords)
+  Future<List<RecentLoginAccount>> loadRecentLogins();
+  Future<void> saveRecentLogins(List<RecentLoginAccount> items);
 }
 
 /// Production desktop local store: SharedPreferences for small metadata/session,
@@ -497,6 +501,19 @@ class DiskLocalStorage implements LocalStorage {
         'pending_requests.json',
         items.map((e) => e.toJson()).toList(),
       );
+
+  @override
+  Future<List<RecentLoginAccount>> loadRecentLogins() async {
+    final raw = await _readJsonList('recent_logins.json');
+    return raw.map(RecentLoginAccount.fromJson).toList();
+  }
+
+  @override
+  Future<void> saveRecentLogins(List<RecentLoginAccount> items) =>
+      _writeJsonList(
+        'recent_logins.json',
+        items.take(5).map((e) => e.toJson()).toList(),
+      );
 }
 
 /// Fast in-memory implementation for unit tests & deterministic widget tests.
@@ -518,6 +535,7 @@ class MemoryLocalStorage implements LocalStorage {
   List<ExpenseCategory> _expenseCategories = [];
   List<WarehouseRequest> _warehouseRequests = [];
   List<WarehouseRequest> _pendingRequests = [];
+  List<RecentLoginAccount> _recentLogins = [];
 
   @override
   Future<void> init() async {}
@@ -658,4 +676,11 @@ class MemoryLocalStorage implements LocalStorage {
   @override
   Future<void> savePendingRequests(List<WarehouseRequest> items) async =>
       _pendingRequests = List.from(items);
+
+  @override
+  Future<List<RecentLoginAccount>> loadRecentLogins() async =>
+      List.from(_recentLogins);
+  @override
+  Future<void> saveRecentLogins(List<RecentLoginAccount> items) async =>
+      _recentLogins = List.from(items.take(5));
 }

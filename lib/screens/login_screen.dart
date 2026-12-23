@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/pos_models.dart';
 import '../state/pos_controller.dart';
 import '../theme/pos_theme.dart';
+import '../utils/formatters.dart';
 import '../widgets/modals/modal_shell.dart';
 import '../widgets/modals/server_settings_modal.dart';
 
@@ -56,6 +57,16 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
     widget.controller.checkServerConnection();
+  }
+
+  void _selectRecentAccount(RecentLoginAccount account) {
+    setState(() {
+      _userCtrl.text = account.identifier;
+      _passCtrl.clear();
+      _errorMsg = null;
+      _blockedByRole = false;
+    });
+    _passFocus.requestFocus();
   }
 
   void _openServerSettings() {
@@ -355,7 +366,71 @@ class _LoginScreenState extends State<LoginScreen> {
                                                 ),
                                               ],
                                             ),
-                                            const SizedBox(height: 24),
+                                            const SizedBox(height: 20),
+
+                                            // Recent Login History (click account -> fill username & focus password)
+                                            if (ctrl.recentLogins.isNotEmpty) ...[
+                                              Row(
+                                                mainAxisAlignment:
+                                                    MainAxisAlignment
+                                                        .spaceBetween,
+                                                children: [
+                                                  const Text(
+                                                    'Login Terakhir',
+                                                    style: TextStyle(
+                                                      fontSize: 12,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                      color: PosColors
+                                                          .textSecondary,
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 8),
+                                                  const Flexible(
+                                                    child: Text(
+                                                      'Pilih akun lalu isi password',
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: TextStyle(
+                                                        fontSize: 11,
+                                                        color:
+                                                            PosColors.textMuted,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                              const SizedBox(height: 8),
+                                              ...ctrl.recentLogins.take(3).map(
+                                                (acc) {
+                                                  final isSelected = _userCtrl
+                                                          .text
+                                                          .trim()
+                                                          .toLowerCase() ==
+                                                      acc.identifier
+                                                          .toLowerCase();
+                                                  return Padding(
+                                                    padding:
+                                                        const EdgeInsets.only(
+                                                      bottom: 7,
+                                                    ),
+                                                    child: _RecentLoginTile(
+                                                      account: acc,
+                                                      selected: isSelected,
+                                                      onTap: () =>
+                                                          _selectRecentAccount(
+                                                        acc,
+                                                      ),
+                                                      onRemove: () => ctrl
+                                                          .removeRecentLogin(
+                                                        acc.identifier,
+                                                      ),
+                                                    ),
+                                                  );
+                                                },
+                                              ),
+                                              const SizedBox(height: 10),
+                                            ],
 
                                             // Offline Warning Strip inside card
                                             if (!isConnected) ...[
@@ -810,41 +885,6 @@ class _LoginHeroShowcase extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Top Pill Badge
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 6,
-                ),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.2),
-                  ),
-                ),
-                child: const Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.eco_rounded,
-                      size: 14,
-                      color: Color(0xFF86EFAC),
-                    ),
-                    SizedBox(width: 7),
-                    Text(
-                      'SAYUR SEGAR POS • TERMINAL KIOS',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.9,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
               const Spacer(),
 
               // Headline
@@ -1211,4 +1251,147 @@ class _RightCanvasPatternPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class _RecentLoginTile extends StatefulWidget {
+  final RecentLoginAccount account;
+  final bool selected;
+  final VoidCallback onTap;
+  final VoidCallback onRemove;
+
+  const _RecentLoginTile({
+    required this.account,
+    required this.selected,
+    required this.onTap,
+    required this.onRemove,
+  });
+
+  @override
+  State<_RecentLoginTile> createState() => _RecentLoginTileState();
+}
+
+class _RecentLoginTileState extends State<_RecentLoginTile> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final acc = widget.account;
+    final active = widget.selected;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          key: ValueKey('recent_login_${acc.identifier}'),
+          duration: const Duration(milliseconds: 140),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: active
+                ? PosColors.primarySoft
+                : (_hovered ? PosColors.surfaceHover : PosColors.surfaceSubtle),
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(
+              color: active
+                  ? PosColors.primary
+                  : (_hovered ? PosColors.borderStrong : PosColors.border),
+              width: active ? 1.5 : 1,
+            ),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: active ? PosColors.primary : PosColors.primarySoft,
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  getInitials(acc.name),
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    color: active ? Colors.white : PosColors.primaryDark,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            acc.name,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: PosColors.text,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 1.5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: PosColors.surface,
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(color: PosColors.border),
+                          ),
+                          child: Text(
+                            acc.roleLabel,
+                            style: const TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w700,
+                              color: PosColors.textSecondary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      acc.identifier,
+                      overflow: TextOverflow.ellipsis,
+                      style: PosTheme.monoStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w500,
+                        color: PosColors.textMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              Tooltip(
+                message: 'Hapus dari riwayat login',
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: widget.onRemove,
+                  child: const Padding(
+                    padding: EdgeInsets.all(4),
+                    child: Icon(
+                      Icons.close_rounded,
+                      size: 15,
+                      color: PosColors.textMuted,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

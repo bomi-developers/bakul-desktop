@@ -189,6 +189,7 @@ class PosController extends ChangeNotifier {
   List<ShiftRecord> _shiftHistory = [];
   List<CashExpenseRecord> _cashExpenses = [];
   List<OpnameRecord> _opnameHistory = [];
+  List<RecentLoginAccount> _recentLogins = [];
   ShiftRecord? _activeShift;
   WarehouseLocation? _selectedWarehouse;
   Map<String, double> _warehouseStockMap = {};
@@ -261,6 +262,8 @@ class PosController extends ChangeNotifier {
           ..clear()
           ..addAll(savedHeld);
       }
+
+      _recentLogins = await storage.loadRecentLogins();
 
       if (!repository.isDemoMode) {
         final cachedKios = await storage.loadKiosList();
@@ -515,11 +518,13 @@ class PosController extends ChangeNotifier {
   List<OpnameRecord> get opnameHistory => List.unmodifiable(_opnameHistory);
   ShiftRecord? get activeShift => _activeShift;
   List<ShiftRecord> get shiftHistory => List.unmodifiable(_shiftHistory);
+  List<RecentLoginAccount> get recentLogins => List.unmodifiable(_recentLogins);
   List<Customer> get customers => List.unmodifiable(_customers);
   List<PaymentMethodOption> get paymentMethods =>
       List.unmodifiable(_paymentMethods);
 
   // Permission & Shift/Location Guards
+  bool get isSuperAdmin => currentUser?.isSuperAdmin ?? false;
   bool get canSwitchKios => !(currentUser?.isBoundToLocation ?? false);
   bool get requiresOpenShift =>
       !isDemoMode && (currentUser?.requiresOpenShift ?? false);
@@ -674,6 +679,83 @@ class PosController extends ChangeNotifier {
     }
   }
 
+  /// Verifies that [email] & [password] belong to a Super Admin account.
+  Future<({bool ok, bool isNetworkError, String message})>
+      verifySuperAdminCredentials({
+    required String email,
+    required String password,
+    String? customBaseUrl,
+  }) async {
+    final cleanEmail = email.trim();
+    if (cleanEmail.isEmpty || password.isEmpty) {
+      return (
+        ok: false,
+        isNetworkError: false,
+        message: 'Email dan password Super Admin wajib diisi.',
+      );
+    }
+    try {
+      final user = await repository.verifySuperAdmin(
+        email: cleanEmail,
+        password: password,
+        customBaseUrl: customBaseUrl,
+      );
+      if (!user.isSuperAdmin) {
+        return (
+          ok: false,
+          isNetworkError: false,
+          message:
+              'Akses ditolak: Akun "${user.name}" bukan Super Admin. Hanya Super Admin yang dapat mengubah Base URL.',
+        );
+      }
+      return (
+        ok: true,
+        isNetworkError: false,
+        message: 'Terverifikasi sebagai Super Admin (${user.name}).',
+      );
+    } on ApiException catch (e) {
+      return (
+        ok: false,
+        isNetworkError: e.isNetworkError,
+        message: e.detailedMessage,
+      );
+    }
+  }
+
+  Future<void> _recordRecentLogin(
+    EmployeeUser user,
+    String loginIdentifier,
+  ) async {
+    final id = user.email.trim().isNotEmpty
+        ? user.email.trim()
+        : loginIdentifier.trim();
+    if (id.isEmpty) return;
+    _recentLogins.removeWhere(
+      (r) => r.identifier.toLowerCase() == id.toLowerCase(),
+    );
+    _recentLogins.insert(
+      0,
+      RecentLoginAccount(
+        identifier: id,
+        name: user.name,
+        roleLabel: user.roleName ?? user.role.label,
+        lastLoginAt: DateTime.now(),
+      ),
+    );
+    if (_recentLogins.length > 5) {
+      _recentLogins = _recentLogins.take(5).toList();
+    }
+    await storage.saveRecentLogins(_recentLogins);
+  }
+
+  Future<void> removeRecentLogin(String identifier) async {
+    _recentLogins.removeWhere(
+      (r) => r.identifier.toLowerCase() == identifier.toLowerCase(),
+    );
+    await storage.saveRecentLogins(_recentLogins);
+    notifyListeners();
+  }
+
   Future<bool> checkServerConnection() async {
     try {
       await repository.pingServer();
@@ -814,6 +896,7 @@ class PosController extends ChangeNotifier {
         expiresAt: session.expiresAt,
         user: session.user,
       );
+      await _recordRecentLogin(session.user, u);
 
       syncEngine.updateContext(
         isAuthenticated: true,

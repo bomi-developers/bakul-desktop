@@ -154,6 +154,53 @@ class ApiClient {
     }
   }
 
+  /// Verifies Super Admin credentials against [customBaseUrl] (or current [baseUrl])
+  /// without disturbing the active session token, and revokes the temporary token immediately.
+  Future<AkunDto> verifySuperAdmin({
+    required String email,
+    required String password,
+    String? customBaseUrl,
+  }) async {
+    final target = ApiConfig.normalizeBaseUrl(customBaseUrl ?? _baseUrl);
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '$target/auth/login',
+        data: {
+          'email': email.trim(),
+          'password': password,
+          'perangkat': '${ApiConfig.deviceName}-verify',
+        },
+        options: Options(
+          headers: const {
+            'Accept': 'application/json',
+            'Content-Type': 'application/json',
+            'Authorization': null,
+          },
+          extra: const {'skipUnauthorizedCallback': true},
+        ),
+      );
+      final loginDto = LoginResponseDto.fromJson(
+        Map<String, dynamic>.from(res.data!['data'] as Map),
+      );
+      // Best-effort revoke the temporary verification token
+      try {
+        await _dio.post<Map<String, dynamic>>(
+          '$target/auth/logout',
+          options: Options(
+            headers: {
+              'Accept': 'application/json',
+              'Authorization': 'Bearer ${loginDto.token}',
+            },
+            extra: const {'skipUnauthorizedCallback': true},
+          ),
+        );
+      } catch (_) {}
+      return loginDto.user;
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
   // ==================== MASTER DATA ====================
 
   Future<List<LokasiDto>> fetchAllKios() => _fetchAllPages<LokasiDto>(

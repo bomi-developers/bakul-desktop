@@ -6,6 +6,7 @@ import 'package:bakul_desktop/models/pos_models.dart';
 import 'package:bakul_desktop/repositories/mock_pos_repository.dart';
 import 'package:bakul_desktop/services/api_client.dart';
 import 'package:bakul_desktop/services/api_exception.dart';
+import 'package:bakul_desktop/services/daily_report_exporter.dart';
 import 'package:bakul_desktop/services/local_storage.dart';
 import 'package:bakul_desktop/state/pos_controller.dart';
 import 'package:dio/dio.dart';
@@ -685,6 +686,102 @@ void main() {
       final deleted = await controller.deleteCustomerAsync(controller.customers.first);
       expect(deleted, isTrue);
       expect(controller.customers.length, custCountBefore - 1);
+    });
+
+    test('Recent login history saves & removes accounts, and Super Admin verification guards Base URL', () async {
+      final repo = MockPosRepository();
+      final storage = MemoryLocalStorage();
+      final controller = PosController.demo(repository: repo, storage: storage);
+      addTearDown(controller.dispose);
+
+      // Login as Kasir -> saved to recent logins
+      await controller.loginAsync(username: 'kasir', password: '123');
+      expect(controller.recentLogins.length, 1);
+      expect(controller.recentLogins.first.name, 'Rina Wijaya');
+      expect((await storage.loadRecentLogins()).length, 1);
+
+      // Logout -> recent login history remains available for quick re-login
+      await controller.logout(showNotice: false);
+      expect(controller.recentLogins.length, 1);
+
+      // Non-Super Admin cannot unlock Base URL
+      final nonSa = await controller.verifySuperAdminCredentials(
+        email: 'kasir',
+        password: '123',
+      );
+      expect(nonSa.ok, isFalse);
+      expect(nonSa.message, contains('bukan Super Admin'));
+
+      // Super Admin succeeds
+      final sa = await controller.verifySuperAdminCredentials(
+        email: 'developer@bakul.test',
+        password: 'password',
+      );
+      expect(sa.ok, isTrue);
+
+      // Remove recent login entry
+      await controller.removeRecentLogin(controller.recentLogins.first.identifier);
+      expect(controller.recentLogins.isEmpty, isTrue);
+    });
+
+    test('DailyReportExporter generates valid .xlsx and .pdf files on disk', () async {
+      final tempDir = Directory.systemTemp.createTempSync('bakul_report_test_');
+      addTearDown(() => tempDir.deleteSync(recursive: true));
+
+      final sampleData = DailyReportExportData(
+        date: DateTime(2026, 12, 23),
+        kiosName: 'Kios Pasar Baru',
+        cashierFilterLabel: 'Semua Kasir',
+        totalRevenue: 150000,
+        totalDiscount: 5000,
+        totalTransactions: 2,
+        averageBasket: 75000,
+        cashTotal: 100000,
+        nonCashTotal: 50000,
+        peakHourLabel: '09:00–10:00 (2 trx)',
+        methodBreakdown: const [
+          (name: 'Tunai', amount: 100000, pct: 67),
+          (name: 'Transfer Bank', amount: 50000, pct: 33),
+        ],
+        topProducts: const [
+          (name: 'Bayam Hijau Segar', revenue: 70000, count: 2),
+        ],
+        transactions: [
+          TransactionRecord(
+            id: 'RTL-20261223-00001',
+            timestamp: DateTime(2026, 12, 23, 9, 15),
+            cashierName: 'Rina Wijaya',
+            customerName: 'Ibu Sari',
+            items: const [],
+            subtotal: 105000,
+            discountAmount: 5000,
+            total: 100000,
+            paidAmount: 100000,
+            changeAmount: 0,
+          ),
+        ],
+      );
+
+      final xlsxPath = await DailyReportExporter.exportExcelToFile(
+        sampleData,
+        customDir: tempDir,
+      );
+      final xlsxBytes = await File(xlsxPath).readAsBytes();
+      expect(xlsxPath.endsWith('Laporan_Harian_2026-12-23.xlsx'), isTrue);
+      expect(xlsxBytes.length, greaterThan(500));
+      // XLSX is a ZIP archive starting with 'PK' (0x50, 0x4B)
+      expect(xlsxBytes[0], 0x50);
+      expect(xlsxBytes[1], 0x4B);
+
+      final pdfPath = await DailyReportExporter.exportPdfToFile(
+        sampleData,
+        customDir: tempDir,
+      );
+      final pdfBytes = await File(pdfPath).readAsBytes();
+      expect(pdfPath.endsWith('Laporan_Harian_2026-12-23.pdf'), isTrue);
+      expect(pdfBytes.length, greaterThan(500));
+      // PDF starts with '%PDF-'
+      expect(utf8.decode(pdfBytes.take(5).toList()), '%PDF-');
     });
   });
 }

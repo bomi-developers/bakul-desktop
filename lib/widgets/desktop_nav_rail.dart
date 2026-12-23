@@ -102,7 +102,7 @@ class DesktopNavRail extends StatelessWidget {
             key: const ValueKey('nav_daily_report'),
             icon: Icons.analytics_outlined,
             activeIcon: Icons.analytics_rounded,
-            tooltip: 'Laporan Kasir Harian (Ctrl+6)',
+            tooltip: 'Laporan Harian (Ctrl+6)',
             active: currentPage == AppPage.dailyReport,
             onTap: () => onSelectPage(AppPage.dailyReport),
           ),
