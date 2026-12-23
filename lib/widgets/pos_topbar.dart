@@ -120,33 +120,44 @@ class _PosTopBarState extends State<PosTopBar>
               ),
               const SizedBox(width: 12),
 
-              // Contextual Page Title (only on non-POS pages)
-              if (pageTitle.isNotEmpty) ...[
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 195),
-                  child: Text(
-                    pageTitle,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w800,
-                      color: PosColors.text,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Container(
-                  width: 1,
-                  height: 20,
-                  color: PosColors.borderStrong,
-                ),
-                const SizedBox(width: 10),
-              ],
-
-              // Active Kios Selector Pill + Account Pill
+              // Flexible Middle Zone: Page Title + Active Kios Pill + Account Pill
               Expanded(
                 child: Row(
                   children: [
+                    if (pageTitle.isNotEmpty) ...[
+                      if (w >= 960)
+                        Text(
+                          pageTitle,
+                          maxLines: 1,
+                          softWrap: false,
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                            color: PosColors.text,
+                          ),
+                        )
+                      else
+                        Flexible(
+                          child: Text(
+                            pageTitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                              color: PosColors.text,
+                            ),
+                          ),
+                        ),
+                      const SizedBox(width: 12),
+                      Container(
+                        width: 1,
+                        height: 20,
+                        color: PosColors.borderStrong,
+                      ),
+                      const SizedBox(width: 12),
+                    ],
+
                     // Kios Picker Pill
                     Flexible(
                       child: Tooltip(
