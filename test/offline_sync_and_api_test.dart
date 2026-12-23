@@ -48,7 +48,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('OpenAPI DTOs & Payload Mapping', () {
-    test('BarangDto handles nullable harga_beli and gram->kg weighted conversion', () {
+    test('BarangDto handles nullable harga_beli and timbang:true per-kg pricing + gram stock', () {
       final dto = BarangDto.fromJson({
         'id': 12,
         'barcode': '8990000000012',
@@ -58,14 +58,16 @@ void main() {
         'satuan_kecil': 'gram',
         'jumlah_per_satuan_besar': 1000,
         'kadaluarsa': false,
+        'timbang': true,
         'harga_grosir': 12000,
-        'harga_ritel': 14, // Rp 14 / gram => Rp 14.000 / kg
+        'harga_ritel': 14000, // Backend new contract: timbang=true => harga_ritel is per kg!
         'stok_minimum': 4000,
         'aktif': true,
-        'stok': 12500, // 12.5 kg
+        'stok': 12500, // 12.5 kg in grams
       });
 
       expect(dto.hargaBeli, isNull);
+      expect(dto.timbang, isTrue);
       expect(dto.isWeightedProduct, isTrue);
 
       final product = dto.toProduct();
@@ -89,6 +91,23 @@ void main() {
         weightUnitFactor: product.weightUnitFactor,
       );
       expect(item.apiQuantity, 750);
+    });
+
+    test('AkunDto parses role.tipe_lokasi and bound lokasi for kios cashiers', () {
+      final akun = AkunDto.fromJson({
+        'id': 3,
+        'nama': 'Petugas Kasir',
+        'email': 'kasir@bakul.test',
+        'role': {'id': 4, 'nama': 'Kasir', 'tipe_lokasi': 'kios'},
+        'lokasi': {'id': 3, 'nama': 'Kios Pasar', 'tipe': 'kios'},
+        'permission': ['penjualan.ritel', 'permintaan.buat', 'biaya.tambah'],
+      });
+      final user = akun.toEmployeeUser();
+      expect(user.isBoundToLocation, isTrue);
+      expect(user.requiresOpenShift, isTrue);
+      expect(user.boundLocationId, '3');
+      expect(user.boundLocationName, 'Kios Pasar');
+      expect(user.hasPermission('biaya.tambah'), isTrue);
     });
 
     test('TransactionRecord builds strict OpenAPI POST /penjualan payload', () {
@@ -468,6 +487,204 @@ void main() {
             .inMinutes,
         15,
       );
+    });
+  });
+
+  group('Point B Backend Workflows (Shift, Permintaan, Gudang, Opname, Retur/Batal, Biaya, Hapus Customer)', () {
+    test('DTOs parse Shift, Permintaan, Opname, Biaya, and Penjualan batal/retur payloads', () {
+      final shiftDto = ShiftDto.fromJson({
+        'id': 11,
+        'user': {'id': 3, 'nama': 'Kasir A'},
+        'lokasi': {'id': 3, 'nama': 'Kios Pasar', 'tipe': 'kios'},
+        'dibuka_at': '2026-12-23T08:00:00+07:00',
+        'modal_awal': 200000,
+        'ditutup_at': '2026-12-23T16:00:00+07:00',
+        'user_tutup': {'id': 3, 'nama': 'Kasir A'},
+        'uang_seharusnya': 550000,
+        'uang_fisik': 545000,
+        'selisih': -5000,
+        'catatan': 'Selisih receh',
+        'rekap': {
+          'per_metode': [
+            {
+              'metode': {'id': 1, 'nama': 'Tunai', 'jenis': 'tunai'},
+              'masuk': 400000,
+              'keluar': 20000,
+            },
+          ],
+          'jumlah_transaksi': 14,
+          'tunai_masuk': 400000,
+          'tunai_keluar': 20000,
+          'biaya_tunai': 30000,
+          'uang_seharusnya': 550000,
+        },
+      });
+      final shift = shiftDto.toShiftRecord();
+      expect(shift.isOpen, isFalse);
+      expect(shift.difference, -5000);
+      expect(shift.recap?.cashExpenses, 30000);
+
+      final permDto = PermintaanDto.fromJson({
+        'id': 7,
+        'no_permintaan': 'PRM-20261223-00007',
+        'ref': 'REQ-LOCAL-7',
+        'status': 'dikirim',
+        'lokasi': {'id': 3, 'nama': 'Kios Pasar', 'tipe': 'kios'},
+        'gudang': {'id': 1, 'nama': 'Gudang Utama', 'tipe': 'gudang'},
+        'user': {'id': 3, 'nama': 'Kasir A'},
+        'diajukan_at': '2026-12-23T09:00:00+07:00',
+        'mutasi': {'id': 4, 'no_mutasi': 'MTS-20261223-00004'},
+        'detail': [
+          {
+            'id': 1,
+            'barang': {
+              'id': 12,
+              'barcode': '89900012',
+              'nama': 'Tomat Merah',
+              'satuan_besar': 'kg',
+              'satuan_kecil': 'gram',
+              'jumlah_per_satuan_besar': 1000,
+              'timbang': true,
+            },
+            'satuan': 'kecil',
+            'nama_satuan': 'gram',
+            'jumlah': 5000,
+            'jumlah_kecil': 5000,
+            'jumlah_dikirim': 5000,
+            'catatan': null,
+          },
+        ],
+      });
+      final req = permDto.toWarehouseRequest();
+      expect(req.status, RequestStatus.received);
+      expect(req.mutasiNo, 'MTS-20261223-00004');
+      expect(req.items.first.qty, 5.0);
+      expect(req.items.first.unit, 'kg');
+
+      final opnameDto = OpnameDto.fromJson({
+        'id': 5,
+        'no_opname': 'OPN-20261223-00005',
+        'tanggal': '2026-12-23T10:00:00+07:00',
+        'lokasi': {'id': 3, 'nama': 'Kios Pasar', 'tipe': 'kios'},
+        'user': {'id': 1, 'nama': 'Admin'},
+        'catatan': 'Cek rutin',
+        'nilai_selisih': -14000,
+        'detail': [
+          {
+            'id': 1,
+            'barang': {
+              'id': 12,
+              'barcode': '89900012',
+              'nama': 'Tomat Merah',
+              'satuan_besar': 'kg',
+              'satuan_kecil': 'gram',
+              'jumlah_per_satuan_besar': 1000,
+              'timbang': true,
+            },
+            'tanggal_kadaluarsa': null,
+            'stok_sistem': 5000,
+            'stok_fisik': 4000,
+            'selisih': -1000,
+            'alasan': 'rusak',
+            'nilai': -14000,
+          },
+        ],
+      });
+      final opn = opnameDto.toDomain();
+      expect(opn.noOpname, 'OPN-20261223-00005');
+      expect(opn.details.first.reason, OpnameReason.rusak);
+
+      final biayaDto = BiayaDto.fromJson({
+        'id': 9,
+        'tanggal': '2026-12-23',
+        'kategori': {'id': 2, 'nama': 'Plastik & Kemasan'},
+        'lokasi': {'id': 3, 'nama': 'Kios Pasar', 'tipe': 'kios'},
+        'jumlah': 25000,
+        'keterangan': 'Beli kresek',
+        'metode': {'id': 1, 'nama': 'Tunai', 'jenis': 'tunai'},
+        'dari_laci': true,
+        'user': {'id': 3, 'nama': 'Kasir A'},
+        'dicatat_at': '2026-12-23T10:30:00+07:00',
+        'dibatalkan_at': null,
+        'user_batal': null,
+        'alasan_batal': null,
+        'bisa_dibatalkan': true,
+      });
+      final biaya = biayaDto.toDomain();
+      expect(biaya.fromCashDrawer, isTrue);
+      expect(biaya.amount, 25000);
+      expect(biaya.canCancel, isTrue);
+    });
+
+    test('PosController executes Shift, Warehouse Stock, Opname, Return/Cancel, Cash Expense & Delete Customer', () async {
+      final repo = MockPosRepository();
+      final storage = MemoryLocalStorage();
+      final controller = PosController.demo(repository: repo, storage: storage);
+      addTearDown(controller.dispose);
+
+      await controller.loginAsync(username: 'admin', password: '123');
+      await controller.selectKios(controller.kiosList.first);
+
+      // 1. Open & Close Shift
+      final opened = await controller.openShiftAsync(openingCash: 250000);
+      expect(opened, isNotNull);
+      expect(controller.activeShift?.openingCash, 250000);
+
+      final closed = await controller.closeShiftAsync(actualCash: 260000, note: 'Tutup sore');
+      expect(closed?.difference, 10000);
+      expect(controller.activeShift, isNull);
+
+      // 2. Warehouse Stock switch
+      final secondWh = controller.warehouseList.last;
+      await controller.selectWarehouse(secondWh);
+      expect(controller.selectedWarehouse?.id, secondWh.id);
+
+      // 3. Opname batches & submit
+      final batches = await controller.loadOpnameBatches();
+      expect(batches.isNotEmpty, isTrue);
+      final opn = await controller.submitOpnameAsync(
+        note: 'Opname uji',
+        items: [
+          {
+            'id_barang': batches.first.barangId,
+            'stok_fisik': batches.first.systemStock - 1,
+            'alasan': OpnameReason.rusak.apiValue,
+          },
+        ],
+      );
+      expect(opn.noOpname.startsWith('OPN-'), isTrue);
+
+      // 4. Cash Expense create & cancel
+      final exp = await controller.createCashExpenseAsync(
+        date: DateTime.now(),
+        categoryId: 1,
+        amount: 15000,
+        description: 'Es batu',
+        paymentMethodId: 1,
+      );
+      expect(controller.cashExpenses.first.amount, 15000);
+      await controller.cancelCashExpenseAsync(exp.id, reason: 'Salah nominal');
+      expect(controller.cashExpenses.first.isCancelled, isTrue);
+
+      // 5. Complete a synced sale, then cancel it
+      controller.addProductToCart(controller.products.first, qty: 1);
+      controller.completeSale(
+        method: controller.paymentMethods.first,
+        paidAmount: 10000,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      final syncedSale = controller.transactions.firstWhere((t) => t.serverId != null);
+      final cancelled = await controller.cancelSaleAsync(
+        syncedSale,
+        reason: 'Batal pelanggan',
+      );
+      expect(cancelled.isCancelled, isTrue);
+
+      // 6. Delete Customer
+      final custCountBefore = controller.customers.length;
+      final deleted = await controller.deleteCustomerAsync(controller.customers.first);
+      expect(deleted, isTrue);
+      expect(controller.customers.length, custCountBefore - 1);
     });
   });
 }

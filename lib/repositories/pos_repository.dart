@@ -16,16 +16,20 @@ class AuthSessionResult {
 
 class MasterDataSnapshot {
   final List<KiosLocation> kiosList;
+  final List<WarehouseLocation> warehouseList;
   final List<PaymentMethodOption> paymentMethods;
   final List<Customer> customers;
   final List<Product> products;
+  final List<ExpenseCategory> expenseCategories;
   final DateTime fetchedAt;
 
   const MasterDataSnapshot({
     required this.kiosList,
+    this.warehouseList = const [],
     required this.paymentMethods,
     required this.customers,
     required this.products,
+    this.expenseCategories = const [],
     required this.fetchedAt,
   });
 }
@@ -74,11 +78,77 @@ abstract class PosRepository {
     String phone = '',
     String address = '',
   });
+  Future<void> deleteCustomer(String id);
 
   // Sales & Reports
   Future<TransactionRecord> submitSale(
     TransactionRecord draft, {
     required List<PaymentMethodOption> knownMethods,
+  });
+  Future<TransactionRecord> cancelSale(
+    int serverId, {
+    required String reason,
+    int? refundMethodId,
+    required List<PaymentMethodOption> knownMethods,
+  });
+  Future<TransactionRecord> returnSale(
+    int serverId, {
+    required String reason,
+    int? refundMethodId,
+    required List<Map<String, dynamic>> items,
+    required List<PaymentMethodOption> knownMethods,
+  });
+
+  // Shift Kasir
+  Future<ShiftRecord?> fetchActiveShift();
+  Future<ShiftRecord> openShift({int? lokasiId, required int openingCash});
+  Future<ShiftRecord> closeShift(
+    int shiftId, {
+    required int actualCash,
+    String? note,
+  });
+  Future<List<ShiftRecord>> fetchShiftHistory({int? lokasiId});
+  Future<ShiftRecord> fetchShiftDetail(int shiftId);
+
+  // Permintaan Barang Kios
+  Future<List<WarehouseRequest>> fetchWarehouseRequests({
+    int? lokasiId,
+    String? status,
+    String? updatedSince,
+  });
+  Future<WarehouseRequest> createWarehouseRequest(WarehouseRequest draft);
+  Future<WarehouseRequest> cancelWarehouseRequest(
+    int serverId, {
+    String? reason,
+  });
+
+  // Pantau Stok Gudang Pusat
+  Future<List<WarehouseLocation>> fetchWarehouses();
+  Future<Map<String, double>> fetchWarehouseStockMap(String warehouseId);
+
+  // Stok Opname Kios
+  Future<List<OpnameBatchItem>> fetchOpnameBatches(int lokasiId);
+  Future<List<OpnameRecord>> fetchOpnameHistory({int? lokasiId});
+  Future<OpnameRecord> submitOpname({
+    required int lokasiId,
+    String? note,
+    required List<Map<String, dynamic>> items,
+  });
+
+  // Biaya / Pengeluaran Laci Kasir
+  Future<List<ExpenseCategory>> fetchExpenseCategories();
+  Future<List<CashExpenseRecord>> fetchCashExpenses({int? lokasiId});
+  Future<CashExpenseRecord> createCashExpense({
+    required String date,
+    required int categoryId,
+    int? lokasiId,
+    required int amount,
+    String? description,
+    required int paymentMethodId,
+  });
+  Future<CashExpenseRecord> cancelCashExpense(
+    int id, {
+    required String reason,
   });
   Future<List<TransactionRecord>> fetchSalesHistory({
     String? dari,

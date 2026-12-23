@@ -36,12 +36,15 @@ class SyncEngine {
   final void Function(TransactionRecord failed)? onTransactionFailed;
   final void Function(String localCustomerId, Customer syncedCustomer)?
       onCustomerSynced;
+  final void Function(String localRef, WarehouseRequest syncedRequest)?
+      onRequestSynced;
   final void Function(bool isOnline)? onConnectivityChanged;
   final VoidCallback? onUnauthorized;
   final VoidCallback? onQueueChanged;
 
   List<TransactionRecord> _pendingTransactions = [];
   List<PendingCustomerMutation> _pendingCustomers = [];
+  List<WarehouseRequest> _pendingRequests = [];
   DateTime? _lastMasterRefreshAt;
   int _masterRefreshMinutes = ApiConfig.defaultMasterRefreshMinutes;
   bool _isFlushing = false;
@@ -61,6 +64,7 @@ class SyncEngine {
     this.onTransactionSynced,
     this.onTransactionFailed,
     this.onCustomerSynced,
+    this.onRequestSynced,
     this.onConnectivityChanged,
     this.onUnauthorized,
     this.onQueueChanged,
@@ -70,6 +74,8 @@ class SyncEngine {
       List.unmodifiable(_pendingTransactions);
   List<PendingCustomerMutation> get pendingCustomers =>
       List.unmodifiable(_pendingCustomers);
+  List<WarehouseRequest> get pendingRequests =>
+      List.unmodifiable(_pendingRequests);
   DateTime? get lastMasterRefreshAt => _lastMasterRefreshAt;
   int get masterRefreshMinutes => _masterRefreshMinutes;
   bool get isFlushing => _isFlushing;
@@ -106,6 +112,7 @@ class SyncEngine {
       await storage.savePendingTransactions(_pendingTransactions);
     }
     _pendingCustomers = await storage.loadPendingCustomers();
+    _pendingRequests = await storage.loadPendingRequests();
   }
 
   void updateContext({
@@ -164,7 +171,9 @@ class SyncEngine {
 
   Future<void> _onRetryTick() async {
     if (_disposed || !_isAuthenticated) return;
-    if (pendingCount > 0 || _pendingCustomers.isNotEmpty) {
+    if (pendingCount > 0 ||
+        _pendingCustomers.isNotEmpty ||
+        _pendingRequests.isNotEmpty) {
       await flushQueue();
     }
   }
@@ -199,6 +208,16 @@ class SyncEngine {
   Future<void> enqueueOfflineCustomer(PendingCustomerMutation mutation) async {
     _pendingCustomers.add(mutation);
     await storage.savePendingCustomers(_pendingCustomers);
+    onQueueChanged?.call();
+    if (_isAuthenticated && !_disposed) {
+      unawaited(flushQueue());
+    }
+  }
+
+  /// Enqueues an offline-created warehouse request (idempotent via `ref`).
+  Future<void> enqueueOfflineRequest(WarehouseRequest request) async {
+    _pendingRequests.add(request.copyWith(isPendingSync: true));
+    await storage.savePendingRequests(_pendingRequests);
     onQueueChanged?.call();
     if (_isAuthenticated && !_disposed) {
       unawaited(flushQueue());
@@ -382,6 +401,35 @@ class SyncEngine {
           cursor++;
         }
       }
+
+      // Phase 3: Sync offline-created warehouse requests (idempotent via `ref`)
+      if (!offline && !unauthorized) {
+        while (_pendingRequests.isNotEmpty) {
+          final req = _pendingRequests.first;
+          try {
+            final created = await repository.createWarehouseRequest(req);
+            _pendingRequests.removeAt(0);
+            await storage.savePendingRequests(_pendingRequests);
+            onConnectivityChanged?.call(true);
+            onRequestSynced?.call(req.ref ?? req.id, created);
+            onQueueChanged?.call();
+          } on ApiException catch (e) {
+            if (e.isUnauthorized) {
+              unauthorized = true;
+              onUnauthorized?.call();
+              break;
+            }
+            if (e.isRetryable) {
+              offline = true;
+              onConnectivityChanged?.call(false);
+              break;
+            }
+            // Permanent validation failure: drop from queue so it doesn't loop forever
+            _pendingRequests.removeAt(0);
+            await storage.savePendingRequests(_pendingRequests);
+          }
+        }
+      }
     } finally {
       _isFlushing = false;
       onQueueChanged?.call();
@@ -416,8 +464,14 @@ class SyncEngine {
 
       // Persist all refreshed master data locally
       await storage.saveKiosList(snapshot.kiosList);
+      if (snapshot.warehouseList.isNotEmpty) {
+        await storage.saveWarehouseList(snapshot.warehouseList);
+      }
       await storage.savePaymentMethods(snapshot.paymentMethods);
       await storage.saveCustomers(snapshot.customers);
+      if (snapshot.expenseCategories.isNotEmpty) {
+        await storage.saveExpenseCategories(snapshot.expenseCategories);
+      }
       if (_activeKiosId != null && snapshot.products.isNotEmpty) {
         await storage.saveProductsForKios(_activeKiosId!, snapshot.products);
       }

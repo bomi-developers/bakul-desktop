@@ -3,6 +3,7 @@ import '../models/pos_models.dart';
 import '../state/pos_controller.dart';
 import '../theme/pos_theme.dart';
 import '../utils/formatters.dart';
+import 'modals/modal_shell.dart';
 import 'product_avatar.dart';
 import 'smooth_scroll_view.dart';
 
@@ -24,6 +25,12 @@ class _WarehouseStockPageState extends State<WarehouseStockPage> {
   final TextEditingController _searchCtrl = TextEditingController();
   String _query = '';
   String _zoneFilter = 'all'; // 'all' | 'Chiller' | 'Rak Kering' | 'Sembako'
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.refreshWarehouseStock();
+  }
 
   @override
   void dispose() {
@@ -184,30 +191,96 @@ class _WarehouseStockPageState extends State<WarehouseStockPage> {
                             ),
                           ),
                         ),
-                        const SizedBox(width: 12),
-                        _ZonePill(
-                          label: 'Semua Zona',
-                          active: _zoneFilter == 'all',
-                          onTap: () => setState(() => _zoneFilter = 'all'),
-                        ),
-                        const SizedBox(width: 6),
-                        _ZonePill(
-                          label: 'Chiller',
-                          active: _zoneFilter == 'Chiller',
-                          onTap: () => setState(() => _zoneFilter = 'Chiller'),
-                        ),
-                        const SizedBox(width: 6),
-                        _ZonePill(
-                          label: 'Rak Kering',
-                          active: _zoneFilter == 'Rak Kering',
-                          onTap: () =>
-                              setState(() => _zoneFilter = 'Rak Kering'),
-                        ),
-                        const SizedBox(width: 6),
-                        _ZonePill(
-                          label: 'Sembako',
-                          active: _zoneFilter == 'Sembako',
-                          onTap: () => setState(() => _zoneFilter = 'Sembako'),
+                        const SizedBox(width: 10),
+                        Flexible(
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (widget.controller.warehouseList.isNotEmpty) ...[
+                                  Container(
+                                    height: 36,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: PosColors.surface,
+                                      borderRadius: BorderRadius.circular(9),
+                                      border: Border.all(
+                                        color: PosColors.borderStrong,
+                                      ),
+                                    ),
+                                    child: DropdownButtonHideUnderline(
+                                      child: DropdownButton<String>(
+                                        value: widget.controller
+                                                .selectedWarehouse?.id ??
+                                            widget
+                                                .controller.warehouseList.first.id,
+                                        isDense: true,
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                          color: PosColors.text,
+                                        ),
+                                        items: widget.controller.warehouseList
+                                            .map(
+                                              (w) => DropdownMenuItem(
+                                                value: w.id,
+                                                child: Text(w.name),
+                                              ),
+                                            )
+                                            .toList(),
+                                        onChanged: (id) {
+                                          if (id == null) return;
+                                          final wh = widget
+                                              .controller.warehouseList
+                                              .firstWhere((w) => w.id == id);
+                                          widget.controller.selectWarehouse(wh);
+                                        },
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                ],
+                                _ZonePill(
+                                  label: 'Semua Zona',
+                                  active: _zoneFilter == 'all',
+                                  onTap: () =>
+                                      setState(() => _zoneFilter = 'all'),
+                                ),
+                                const SizedBox(width: 6),
+                                _ZonePill(
+                                  label: 'Chiller',
+                                  active: _zoneFilter == 'Chiller',
+                                  onTap: () =>
+                                      setState(() => _zoneFilter = 'Chiller'),
+                                ),
+                                const SizedBox(width: 6),
+                                _ZonePill(
+                                  label: 'Rak Kering',
+                                  active: _zoneFilter == 'Rak Kering',
+                                  onTap: () => setState(
+                                    () => _zoneFilter = 'Rak Kering',
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                _ZonePill(
+                                  label: 'Sembako',
+                                  active: _zoneFilter == 'Sembako',
+                                  onTap: () =>
+                                      setState(() => _zoneFilter = 'Sembako'),
+                                ),
+                                const SizedBox(width: 8),
+                                PosSecondaryBtn(
+                                  label: 'Segarkan',
+                                  icon: Icons.refresh_rounded,
+                                  onTap: () => widget.controller
+                                      .refreshWarehouseStock(),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                       ],
                     ),

@@ -10,17 +10,21 @@ import '../widgets/connection_status_pill.dart';
 import '../widgets/daily_report_page.dart';
 import '../widgets/desktop_nav_rail.dart';
 import '../widgets/modals/account_modal.dart';
+import '../widgets/modals/cash_expense_modal.dart';
 import '../widgets/modals/charge_adjustment_modal.dart';
 import '../widgets/modals/customer_picker_modal.dart';
 import '../widgets/modals/held_orders_modal.dart';
 import '../widgets/modals/history_modal.dart';
 import '../widgets/modals/kios_picker_modal.dart';
 import '../widgets/modals/modal_shell.dart';
+import '../widgets/modals/opname_modal.dart';
 import '../widgets/modals/payment_modal.dart';
 import '../widgets/modals/product_form_modal.dart';
 import '../widgets/modals/receipt_modal.dart';
+import '../widgets/modals/return_cancel_modal.dart';
 import '../widgets/modals/scanner_modal.dart';
 import '../widgets/modals/session_expired_modal.dart';
+import '../widgets/modals/shift_modal.dart';
 import '../widgets/modals/shortcuts_modal.dart';
 import '../widgets/modals/stock_adjust_modal.dart';
 import '../widgets/modals/warehouse_request_modal.dart';
@@ -56,6 +60,7 @@ class _PosScreenState extends State<PosScreen> {
 
   int _gridColumns = 5;
   bool _kiosDialogOpen = false;
+  bool _shiftDialogOpen = false;
   bool _sessionDialogOpen = false;
 
   @override
@@ -106,6 +111,29 @@ class _PosScreenState extends State<PosScreen> {
           ),
         );
         _kiosDialogOpen = false;
+      });
+    }
+
+    if (_controller.isAuthenticated &&
+        !_controller.needsKiosSelection &&
+        _controller.needsOpenShift &&
+        !_shiftDialogOpen &&
+        !_kiosDialogOpen) {
+      _shiftDialogOpen = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted) {
+          _shiftDialogOpen = false;
+          return;
+        }
+        await showPosModal<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => ShiftModal(
+            controller: _controller,
+            mandatoryOpen: true,
+          ),
+        );
+        _shiftDialogOpen = false;
       });
     }
 
@@ -610,6 +638,11 @@ class _PosScreenState extends State<PosScreen> {
   }
 
   void _openReceiptModal(TransactionRecord trx) {
+    final canAct = !trx.isUnsynced &&
+        !trx.isCancelled &&
+        trx.serverId != null &&
+        (_controller.canReturnSale || _controller.canCancelSale);
+
     showPosModal<void>(
       context: context,
       builder: (ctx) => ReceiptModal(
@@ -619,7 +652,49 @@ class _PosScreenState extends State<PosScreen> {
             'Simulasi cetak struk ${trx.id} dikirim ke printer thermal',
           );
         },
+        onReturnOrCancel: canAct
+            ? () {
+                Navigator.of(ctx).pop();
+                _openReturnCancelModal(trx);
+              }
+            : null,
       ),
+    );
+  }
+
+  Future<void> _openReturnCancelModal(TransactionRecord trx) async {
+    final detailed = await _controller.loadTransactionDetail(trx);
+    if (!mounted) return;
+    final updated = await showPosModal<TransactionRecord>(
+      context: context,
+      builder: (_) => ReturnCancelModal(
+        controller: _controller,
+        transaction: detailed,
+      ),
+    );
+    if (updated != null && mounted) {
+      _openReceiptModal(updated);
+    }
+  }
+
+  void _openShiftModal() {
+    showPosModal<void>(
+      context: context,
+      builder: (_) => ShiftModal(controller: _controller),
+    );
+  }
+
+  void _openCashExpenseModal() {
+    showPosModal<void>(
+      context: context,
+      builder: (_) => CashExpenseModal(controller: _controller),
+    );
+  }
+
+  void _openOpnameModal() {
+    showPosModal<void>(
+      context: context,
+      builder: (_) => OpnameModal(controller: _controller),
     );
   }
 
@@ -847,6 +922,7 @@ class _PosScreenState extends State<PosScreen> {
               product,
               initialType: initialType,
             ),
+            onOpenOpname: _controller.canOpname ? _openOpnameModal : null,
             onRequestFromWarehouse: (product) =>
                 _openWarehouseRequestModal(preselectedProduct: product),
             onOpenCriticalRequest: () =>
@@ -925,6 +1001,8 @@ class _PosScreenState extends State<PosScreen> {
                         onOpenScanner: _openScannerModal,
                         onOpenHeldOrders: _openHeldOrdersModal,
                         onOpenHistory: _openHistoryModal,
+                        onOpenShift: _openShiftModal,
+                        onOpenCashExpense: _openCashExpenseModal,
                         onOpenAddProduct:
                             _controller.isAdmin ? () => _openProductModal() : null,
                       ),

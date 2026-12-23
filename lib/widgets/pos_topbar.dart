@@ -14,6 +14,8 @@ class PosTopBar extends StatefulWidget {
   final VoidCallback onOpenScanner;
   final VoidCallback onOpenHeldOrders;
   final VoidCallback onOpenHistory;
+  final VoidCallback? onOpenShift;
+  final VoidCallback? onOpenCashExpense;
   final VoidCallback? onOpenAddProduct;
 
   const PosTopBar({
@@ -25,6 +27,8 @@ class PosTopBar extends StatefulWidget {
     required this.onOpenScanner,
     required this.onOpenHeldOrders,
     required this.onOpenHistory,
+    this.onOpenShift,
+    this.onOpenCashExpense,
     this.onOpenAddProduct,
   });
 
@@ -158,15 +162,21 @@ class _PosTopBarState extends State<PosTopBar>
                       const SizedBox(width: 12),
                     ],
 
-                    // Kios Picker Pill
+                    // Kios Picker Pill (locked if user is bound to 1 kios)
                     Flexible(
                       child: Tooltip(
-                        message: 'Klik untuk mengganti Kios Aktif',
+                        message: ctrl.canSwitchKios
+                            ? 'Klik untuk mengganti Kios Aktif'
+                            : 'Kios terkunci sesuai penempatan akun',
                         child: MouseRegion(
-                          cursor: SystemMouseCursors.click,
+                          cursor: ctrl.canSwitchKios
+                              ? SystemMouseCursors.click
+                              : SystemMouseCursors.basic,
                           child: GestureDetector(
                             behavior: HitTestBehavior.opaque,
-                            onTap: widget.onOpenKiosPicker,
+                            onTap: ctrl.canSwitchKios
+                                ? widget.onOpenKiosPicker
+                                : null,
                             child: Container(
                               key: const ValueKey('btn_topbar_kios'),
                               height: 34,
@@ -199,9 +209,11 @@ class _PosTopBarState extends State<PosTopBar>
                                     ),
                                   ),
                                   const SizedBox(width: 3),
-                                  const Icon(
-                                    Icons.keyboard_arrow_down_rounded,
-                                    size: 16,
+                                  Icon(
+                                    ctrl.canSwitchKios
+                                        ? Icons.keyboard_arrow_down_rounded
+                                        : Icons.lock_outline_rounded,
+                                    size: ctrl.canSwitchKios ? 16 : 13,
                                     color: PosColors.primary,
                                   ),
                                 ],
@@ -315,6 +327,35 @@ class _PosTopBarState extends State<PosTopBar>
                     onTap: widget.onOpenConnectionStatus,
                   ),
                   const SizedBox(width: 7),
+
+                  if (widget.onOpenShift != null) ...[
+                    _TopbarActionButton(
+                      icon: ctrl.activeShift != null
+                          ? Icons.lock_open_rounded
+                          : Icons.schedule_outlined,
+                      label: compact
+                          ? null
+                          : (ctrl.activeShift != null
+                              ? 'Shift Buka'
+                              : 'Shift'),
+                      tooltip: ctrl.activeShift != null
+                          ? 'Shift kasir sedang terbuka — klik untuk tutup/rekap'
+                          : 'Buka / kelola shift kasir',
+                      onTap: widget.onOpenShift!,
+                    ),
+                    const SizedBox(width: 7),
+                  ],
+
+                  if (widget.onOpenCashExpense != null &&
+                      ctrl.canRecordExpense) ...[
+                    _TopbarActionButton(
+                      icon: Icons.payments_outlined,
+                      label: compact ? null : 'Biaya',
+                      tooltip: 'Catat pengeluaran laci kasir',
+                      onTap: widget.onOpenCashExpense!,
+                    ),
+                    const SizedBox(width: 7),
+                  ],
 
                   if (isPos) ...[
                     _ScannerChip(

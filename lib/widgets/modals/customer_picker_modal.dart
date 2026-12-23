@@ -437,6 +437,69 @@ class _CustomerPickerModalState extends State<CustomerPickerModal> {
                                   ),
                                 ),
                               ),
+                              if (ctrl.canDeleteCustomer) ...[
+                                const SizedBox(width: 5),
+                                Tooltip(
+                                  message: 'Hapus customer',
+                                  child: MouseRegion(
+                                    cursor: SystemMouseCursors.click,
+                                    child: GestureDetector(
+                                      behavior: HitTestBehavior.opaque,
+                                      onTap: () async {
+                                        final ok = await showDialog<bool>(
+                                          context: context,
+                                          builder: (ctx) => AlertDialog(
+                                            title: const Text(
+                                              'Hapus Customer?',
+                                              style: TextStyle(
+                                                fontSize: 15,
+                                                fontWeight: FontWeight.w800,
+                                              ),
+                                            ),
+                                            content: Text(
+                                              'Hapus "${cust.name}" dari master customer?',
+                                            ),
+                                            actions: [
+                                              PosGhostBtn(
+                                                label: 'Batal',
+                                                onTap: () =>
+                                                    Navigator.of(ctx).pop(false),
+                                              ),
+                                              PosPrimaryBtn(
+                                                label: 'Hapus',
+                                                onTap: () =>
+                                                    Navigator.of(ctx).pop(true),
+                                              ),
+                                            ],
+                                          ),
+                                        );
+                                        if (ok == true) {
+                                          await ctrl.deleteCustomerAsync(cust);
+                                          if (mounted) setState(() {});
+                                        }
+                                      },
+                                      child: Container(
+                                        width: 30,
+                                        height: 30,
+                                        decoration: BoxDecoration(
+                                          color: PosColors.dangerSoft,
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                          border: Border.all(
+                                            color: PosColors.dangerBorder,
+                                          ),
+                                        ),
+                                        alignment: Alignment.center,
+                                        child: const Icon(
+                                          Icons.delete_outline_rounded,
+                                          size: 15,
+                                          color: PosColors.danger,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ],
                           ),
                         ),

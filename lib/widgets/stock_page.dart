@@ -12,6 +12,7 @@ class StockPage extends StatefulWidget {
   final PosController controller;
   final void Function(Product product, StockMutationType initialType)
       onOpenAdjustStock;
+  final VoidCallback? onOpenOpname;
   final ValueChanged<Product> onRequestFromWarehouse;
   final VoidCallback onOpenCriticalRequest;
 
@@ -19,6 +20,7 @@ class StockPage extends StatefulWidget {
     super.key,
     required this.controller,
     required this.onOpenAdjustStock,
+    this.onOpenOpname,
     required this.onRequestFromWarehouse,
     required this.onOpenCriticalRequest,
   });
@@ -157,143 +159,180 @@ class _StockPageState extends State<StockPage> {
               clipBehavior: Clip.hardEdge,
               child: Column(
                 children: [
-                  // Filter & Role Tab Bar
+                  // Filter & Role Tab Bar (2-tier layout prevents horizontal overflow)
                   Container(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                     decoration: const BoxDecoration(
                       border: Border(bottom: BorderSide(color: PosColors.border)),
                     ),
-                    child: Row(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        if (isAdmin) ...[
-                          Container(
-                            padding: const EdgeInsets.all(3),
-                            decoration: BoxDecoration(
-                              color: PosColors.surfaceSubtle,
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: PosColors.border),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                _ViewTabBtn(
-                                  label: 'Stok Kios (${all.length})',
-                                  active: effectiveTab == 0,
-                                  onTap: () => setState(() => _tabIndex = 0),
+                        Row(
+                          children: [
+                            if (isAdmin) ...[
+                              Container(
+                                padding: const EdgeInsets.all(3),
+                                decoration: BoxDecoration(
+                                  color: PosColors.surfaceSubtle,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(color: PosColors.border),
                                 ),
-                                _ViewTabBtn(
-                                  label: 'Riwayat Mutasi (${logs.length})',
-                                  active: effectiveTab == 1,
-                                  onTap: () => setState(() => _tabIndex = 1),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                        ],
-                        if (effectiveTab == 0) ...[
-                          Expanded(
-                            child: SizedBox(
-                              height: 38,
-                              child: TextField(
-                                controller: _searchCtrl,
-                                onChanged: (v) =>
-                                    setState(() => _searchQuery = v),
-                                style: const TextStyle(fontSize: 13),
-                                decoration: InputDecoration(
-                                  isDense: true,
-                                  prefixIcon: const Icon(
-                                    Icons.search_rounded,
-                                    size: 17,
-                                    color: PosColors.textMuted,
-                                  ),
-                                  hintText: 'Cari produk, SKU, atau barcode...',
-                                  hintStyle: const TextStyle(
-                                    color: PosColors.textMuted,
-                                    fontSize: 12.5,
-                                  ),
-                                  filled: true,
-                                  fillColor: PosColors.surfaceSubtle,
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 8,
-                                  ),
-                                  enabledBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(9),
-                                    borderSide: const BorderSide(
-                                      color: PosColors.border,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    _ViewTabBtn(
+                                      label: 'Stok Kios (${all.length})',
+                                      active: effectiveTab == 0,
+                                      onTap: () =>
+                                          setState(() => _tabIndex = 0),
                                     ),
-                                  ),
-                                  focusedBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(9),
-                                    borderSide: const BorderSide(
-                                      color: PosColors.primary,
-                                      width: 1.5,
+                                    _ViewTabBtn(
+                                      label: 'Riwayat Mutasi (${logs.length})',
+                                      active: effectiveTab == 1,
+                                      onTap: () =>
+                                          setState(() => _tabIndex = 1),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                            ],
+                            if (effectiveTab == 0) ...[
+                              Expanded(
+                                child: SizedBox(
+                                  height: 38,
+                                  child: TextField(
+                                    controller: _searchCtrl,
+                                    onChanged: (v) =>
+                                        setState(() => _searchQuery = v),
+                                    style: const TextStyle(fontSize: 13),
+                                    decoration: InputDecoration(
+                                      isDense: true,
+                                      prefixIcon: const Icon(
+                                        Icons.search_rounded,
+                                        size: 17,
+                                        color: PosColors.textMuted,
+                                      ),
+                                      hintText:
+                                          'Cari produk, SKU, atau barcode...',
+                                      hintStyle: const TextStyle(
+                                        color: PosColors.textMuted,
+                                        fontSize: 12.5,
+                                      ),
+                                      filled: true,
+                                      fillColor: PosColors.surfaceSubtle,
+                                      contentPadding:
+                                          const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 8,
+                                      ),
+                                      enabledBorder: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(9),
+                                        borderSide: const BorderSide(
+                                          color: PosColors.border,
+                                        ),
+                                      ),
+                                      focusedBorder: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(9),
+                                        borderSide: const BorderSide(
+                                          color: PosColors.primary,
+                                          width: 1.5,
+                                        ),
+                                      ),
                                     ),
                                   ),
                                 ),
                               ),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          _StatusPill(
-                            label: 'Semua (${all.length})',
-                            active: _statusFilter == 'all',
-                            onTap: () => setState(() => _statusFilter = 'all'),
-                          ),
-                          const SizedBox(width: 6),
-                          _StatusPill(
-                            label: 'Aman ($safeCount)',
-                            active: _statusFilter == 'safe',
-                            onTap: () => setState(() => _statusFilter = 'safe'),
-                          ),
-                          const SizedBox(width: 6),
-                          _StatusPill(
-                            label: 'Menipis ($lowCount)',
-                            active: _statusFilter == 'low',
-                            accentColor: PosColors.amber,
-                            onTap: () => setState(() => _statusFilter = 'low'),
-                          ),
-                          const SizedBox(width: 6),
-                          _StatusPill(
-                            label: 'Habis ($emptyCount)',
-                            active: _statusFilter == 'empty',
-                            accentColor: PosColors.danger,
-                            onTap: () =>
-                                setState(() => _statusFilter = 'empty'),
-                          ),
-                          const SizedBox(width: 10),
-                          PosSecondaryBtn(
-                            label: 'Segarkan',
-                            icon: Icons.refresh_rounded,
-                            onTap: () => ctrl.simulateRefresh(
-                              label: 'Data stok kios berhasil disinkronkan',
-                            ),
-                          ),
-                          if (!isAdmin && lowCount + emptyCount > 0) ...[
-                            const SizedBox(width: 8),
-                            PosPrimaryBtn(
-                              label: 'Minta Kritis',
-                              icon: Icons.local_shipping_outlined,
-                              onTap: widget.onOpenCriticalRequest,
-                            ),
+                              const SizedBox(width: 10),
+                              PosSecondaryBtn(
+                                label: 'Segarkan',
+                                icon: Icons.refresh_rounded,
+                                onTap: () => ctrl.simulateRefresh(
+                                  label: 'Data stok kios berhasil disinkronkan',
+                                ),
+                              ),
+                              if (widget.onOpenOpname != null) ...[
+                                const SizedBox(width: 8),
+                                PosPrimaryBtn(
+                                  label: 'Stok Opname',
+                                  icon: Icons.fact_check_outlined,
+                                  onTap: widget.onOpenOpname,
+                                ),
+                              ],
+                              if (!isAdmin && lowCount + emptyCount > 0) ...[
+                                const SizedBox(width: 8),
+                                PosPrimaryBtn(
+                                  label: 'Minta Kritis',
+                                  icon: Icons.local_shipping_outlined,
+                                  onTap: widget.onOpenCriticalRequest,
+                                ),
+                              ],
+                            ] else ...[
+                              const Spacer(),
+                              PosSecondaryBtn(
+                                label: 'Segarkan',
+                                icon: Icons.refresh_rounded,
+                                onTap: () => ctrl.simulateRefresh(
+                                  label: 'Data stok kios berhasil disinkronkan',
+                                ),
+                              ),
+                              if (widget.onOpenOpname != null) ...[
+                                const SizedBox(width: 8),
+                                PosPrimaryBtn(
+                                  label: 'Stok Opname',
+                                  icon: Icons.fact_check_outlined,
+                                  onTap: widget.onOpenOpname,
+                                ),
+                              ],
+                              if (logs.isNotEmpty) ...[
+                                const SizedBox(width: 8),
+                                PosGhostBtn(
+                                  label: 'Bersihkan Riwayat',
+                                  onTap: ctrl.clearStockLogs,
+                                ),
+                              ],
+                            ],
                           ],
-                        ] else ...[
-                          const Spacer(),
-                          PosSecondaryBtn(
-                            label: 'Segarkan',
-                            icon: Icons.refresh_rounded,
-                            onTap: () => ctrl.simulateRefresh(
-                              label: 'Data stok kios berhasil disinkronkan',
+                        ),
+                        if (effectiveTab == 0) ...[
+                          const SizedBox(height: 10),
+                          SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: [
+                                _StatusPill(
+                                  label: 'Semua (${all.length})',
+                                  active: _statusFilter == 'all',
+                                  onTap: () =>
+                                      setState(() => _statusFilter = 'all'),
+                                ),
+                                const SizedBox(width: 6),
+                                _StatusPill(
+                                  label: 'Aman ($safeCount)',
+                                  active: _statusFilter == 'safe',
+                                  onTap: () =>
+                                      setState(() => _statusFilter = 'safe'),
+                                ),
+                                const SizedBox(width: 6),
+                                _StatusPill(
+                                  label: 'Menipis ($lowCount)',
+                                  active: _statusFilter == 'low',
+                                  accentColor: PosColors.amber,
+                                  onTap: () =>
+                                      setState(() => _statusFilter = 'low'),
+                                ),
+                                const SizedBox(width: 6),
+                                _StatusPill(
+                                  label: 'Habis ($emptyCount)',
+                                  active: _statusFilter == 'empty',
+                                  accentColor: PosColors.danger,
+                                  onTap: () =>
+                                      setState(() => _statusFilter = 'empty'),
+                                ),
+                              ],
                             ),
                           ),
-                          if (logs.isNotEmpty) ...[
-                            const SizedBox(width: 8),
-                            PosGhostBtn(
-                              label: 'Bersihkan Riwayat',
-                              onTap: ctrl.clearStockLogs,
-                            ),
-                          ],
                         ],
                       ],
                     ),

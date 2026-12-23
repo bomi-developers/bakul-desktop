@@ -43,6 +43,9 @@ class EmployeeUser {
   final UserRole role;
   final String password;
   final String? roleName;
+  final String? roleLocationType; // 'kios' | 'gudang' | null
+  final String? boundLocationId;
+  final String? boundLocationName;
   final List<String> permissions;
 
   const EmployeeUser({
@@ -54,6 +57,9 @@ class EmployeeUser {
     required this.role,
     required this.password,
     this.roleName,
+    this.roleLocationType,
+    this.boundLocationId,
+    this.boundLocationName,
     this.permissions = const [],
   });
 
@@ -65,12 +71,20 @@ class EmployeeUser {
           ? permissions.contains('penjualan.ritel')
           : role.canAccessPos;
 
+  bool get isBoundToLocation =>
+      roleLocationType != null && roleLocationType!.isNotEmpty;
+
+  bool get requiresOpenShift => roleLocationType == 'kios';
+
   EmployeeUser copyWith({
     String? name,
     String? email,
     String? phone,
     String? password,
     String? roleName,
+    String? roleLocationType,
+    String? boundLocationId,
+    String? boundLocationName,
     List<String>? permissions,
   }) {
     return EmployeeUser(
@@ -82,6 +96,9 @@ class EmployeeUser {
       role: role,
       password: password ?? this.password,
       roleName: roleName ?? this.roleName,
+      roleLocationType: roleLocationType ?? this.roleLocationType,
+      boundLocationId: boundLocationId ?? this.boundLocationId,
+      boundLocationName: boundLocationName ?? this.boundLocationName,
       permissions: permissions ?? this.permissions,
     );
   }
@@ -94,6 +111,9 @@ class EmployeeUser {
         'phone': phone,
         'role': role.name,
         'roleName': roleName,
+        'roleLocationType': roleLocationType,
+        'boundLocationId': boundLocationId,
+        'boundLocationName': boundLocationName,
         'permissions': permissions,
       };
 
@@ -112,6 +132,9 @@ class EmployeeUser {
       role: role,
       password: '',
       roleName: json['roleName']?.toString(),
+      roleLocationType: json['roleLocationType']?.toString(),
+      boundLocationId: json['boundLocationId']?.toString(),
+      boundLocationName: json['boundLocationName']?.toString(),
       permissions: (json['permissions'] as List<dynamic>? ?? const [])
           .map((e) => e.toString())
           .toList(),
@@ -261,10 +284,31 @@ enum StockStatus { safe, low, empty }
 enum RequestStatus {
   pending('Menunggu'),
   shipped('Dikirim'),
-  received('Diterima');
+  received('Diterima'),
+  rejected('Ditolak'),
+  cancelled('Dibatalkan');
 
   final String label;
   const RequestStatus(this.label);
+}
+
+enum OpnameReason {
+  hitung('hitung', 'Selisih Hitung'),
+  rusak('rusak', 'Barang Rusak'),
+  hilang('hilang', 'Barang Hilang'),
+  kadaluarsa('kadaluarsa', 'Kadaluarsa');
+
+  final String apiValue;
+  final String label;
+  const OpnameReason(this.apiValue, this.label);
+
+  static OpnameReason? fromApi(String? value) {
+    if (value == null) return null;
+    for (final r in values) {
+      if (r.apiValue == value) return r;
+    }
+    return null;
+  }
 }
 
 enum RequestPriority {
@@ -522,6 +566,9 @@ class WarehouseRequestItem {
   final String unit;
   final bool isWeighted;
   final double qty;
+  final String satuan; // 'besar' | 'kecil'
+  final double? deliveredQty;
+  final String note;
 
   const WarehouseRequestItem({
     required this.productId,
@@ -529,40 +576,183 @@ class WarehouseRequestItem {
     required this.unit,
     required this.isWeighted,
     required this.qty,
+    this.satuan = 'kecil',
+    this.deliveredQty,
+    this.note = '',
   });
+
+  int get apiQuantity =>
+      isWeighted ? (qty * 1000).round().clamp(1, 100000) : qty.round().clamp(1, 100000);
+
+  Map<String, dynamic> toJson() => {
+        'productId': productId,
+        'productName': productName,
+        'unit': unit,
+        'isWeighted': isWeighted,
+        'qty': qty,
+        'satuan': satuan,
+        'deliveredQty': deliveredQty,
+        'note': note,
+      };
+
+  factory WarehouseRequestItem.fromJson(Map<String, dynamic> json) =>
+      WarehouseRequestItem(
+        productId: (json['productId'] ?? '').toString(),
+        productName: (json['productName'] ?? '').toString(),
+        unit: (json['unit'] ?? 'pcs').toString(),
+        isWeighted: json['isWeighted'] == true,
+        qty: (json['qty'] as num?)?.toDouble() ?? 1,
+        satuan: (json['satuan'] ?? 'kecil').toString(),
+        deliveredQty: (json['deliveredQty'] as num?)?.toDouble(),
+        note: (json['note'] ?? '').toString(),
+      );
 }
 
 class WarehouseRequest {
   final String id;
+  final int? serverId;
+  final String? ref;
   final DateTime createdAt;
   final String requestedBy;
   final RequestPriority priority;
   final RequestStatus status;
   final List<WarehouseRequestItem> items;
   final String note;
+  final String? kiosId;
+  final String? kiosName;
+  final String? warehouseId;
+  final String? warehouseName;
+  final String? neededDate; // YYYY-MM-DD
+  final String? reason;
+  final String? mutasiNo;
+  final bool isPendingSync;
 
   const WarehouseRequest({
     required this.id,
+    this.serverId,
+    this.ref,
     required this.createdAt,
     required this.requestedBy,
     required this.priority,
     required this.status,
     required this.items,
     this.note = '',
+    this.kiosId,
+    this.kiosName,
+    this.warehouseId,
+    this.warehouseName,
+    this.neededDate,
+    this.reason,
+    this.mutasiNo,
+    this.isPendingSync = false,
   });
 
   WarehouseRequest copyWith({
+    String? id,
+    int? serverId,
     RequestStatus? status,
     String? note,
+    String? reason,
+    String? mutasiNo,
+    bool? isPendingSync,
   }) {
     return WarehouseRequest(
-      id: id,
+      id: id ?? this.id,
+      serverId: serverId ?? this.serverId,
+      ref: ref,
       createdAt: createdAt,
       requestedBy: requestedBy,
       priority: priority,
       status: status ?? this.status,
       items: items,
       note: note ?? this.note,
+      kiosId: kiosId,
+      kiosName: kiosName,
+      warehouseId: warehouseId,
+      warehouseName: warehouseName,
+      neededDate: neededDate,
+      reason: reason ?? this.reason,
+      mutasiNo: mutasiNo ?? this.mutasiNo,
+      isPendingSync: isPendingSync ?? this.isPendingSync,
+    );
+  }
+
+  Map<String, dynamic> toPermintaanApiPayload() {
+    final locInt = kiosId != null ? int.tryParse(kiosId!) : null;
+    final whInt = warehouseId != null ? int.tryParse(warehouseId!) : null;
+    return {
+      'id_lokasi': ?locInt,
+      'id_lokasi_gudang': ?whInt,
+      if (ref != null && ref!.isNotEmpty) 'ref': ref,
+      if (neededDate != null && neededDate!.isNotEmpty) 'dibutuhkan': neededDate,
+      if (note.trim().isNotEmpty) 'catatan': note.trim(),
+      'items': items
+          .map(
+            (item) => {
+              'id_barang': int.tryParse(item.productId) ?? 0,
+              'satuan': item.isWeighted ? 'kecil' : item.satuan,
+              'jumlah': item.apiQuantity,
+              if (item.note.trim().isNotEmpty) 'catatan': item.note.trim(),
+            },
+          )
+          .toList(),
+    };
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'serverId': serverId,
+        'ref': ref,
+        'createdAt': createdAt.toIso8601String(),
+        'requestedBy': requestedBy,
+        'priority': priority.name,
+        'status': status.name,
+        'items': items.map((e) => e.toJson()).toList(),
+        'note': note,
+        'kiosId': kiosId,
+        'kiosName': kiosName,
+        'warehouseId': warehouseId,
+        'warehouseName': warehouseName,
+        'neededDate': neededDate,
+        'reason': reason,
+        'mutasiNo': mutasiNo,
+        'isPendingSync': isPendingSync,
+      };
+
+  factory WarehouseRequest.fromJson(Map<String, dynamic> json) {
+    final pName = (json['priority'] ?? 'normal').toString();
+    final sName = (json['status'] ?? 'pending').toString();
+    return WarehouseRequest(
+      id: (json['id'] ?? '').toString(),
+      serverId: (json['serverId'] as num?)?.toInt(),
+      ref: json['ref']?.toString(),
+      createdAt: DateTime.tryParse((json['createdAt'] ?? '').toString()) ??
+          DateTime.now(),
+      requestedBy: (json['requestedBy'] ?? '').toString(),
+      priority: RequestPriority.values.firstWhere(
+        (e) => e.name == pName,
+        orElse: () => RequestPriority.normal,
+      ),
+      status: RequestStatus.values.firstWhere(
+        (e) => e.name == sName,
+        orElse: () => RequestStatus.pending,
+      ),
+      items: (json['items'] as List<dynamic>? ?? const [])
+          .map(
+            (e) => WarehouseRequestItem.fromJson(
+              Map<String, dynamic>.from(e as Map),
+            ),
+          )
+          .toList(),
+      note: (json['note'] ?? '').toString(),
+      kiosId: json['kiosId']?.toString(),
+      kiosName: json['kiosName']?.toString(),
+      warehouseId: json['warehouseId']?.toString(),
+      warehouseName: json['warehouseName']?.toString(),
+      neededDate: json['neededDate']?.toString(),
+      reason: json['reason']?.toString(),
+      mutasiNo: json['mutasiNo']?.toString(),
+      isPendingSync: json['isPendingSync'] == true,
     );
   }
 }
@@ -594,6 +784,7 @@ class StockMutationLog {
 }
 
 class CartItem {
+  final int? detailId;
   final String productId;
   final String name;
   final String category;
@@ -604,8 +795,10 @@ class CartItem {
   final double qty;
   final int subtotal;
   final int weightUnitFactor;
+  final int returnedApiQty;
 
   const CartItem({
+    this.detailId,
     required this.productId,
     required this.name,
     required this.category,
@@ -616,17 +809,23 @@ class CartItem {
     required this.qty,
     required this.subtotal,
     this.weightUnitFactor = 1,
+    this.returnedApiQty = 0,
   });
 
   bool get isWeighted => saleType == SaleType.weight;
 
   /// Integer quantity to send in `POST /penjualan` `items.*.jumlah`.
+  /// Backend allows up to 1,000,000 grams (1 ton) for weighted items.
   int get apiQuantity {
     final raw = isWeighted ? (qty * weightUnitFactor).round() : qty.round();
-    return raw.clamp(1, 100000);
+    return raw.clamp(1, 1000000);
   }
 
+  int get remainingReturnableApiQty =>
+      (apiQuantity - returnedApiQty).clamp(0, 1000000);
+
   CartItem copyWith({
+    int? detailId,
     String? name,
     String? category,
     String? image,
@@ -636,8 +835,10 @@ class CartItem {
     double? qty,
     int? subtotal,
     int? weightUnitFactor,
+    int? returnedApiQty,
   }) {
     return CartItem(
+      detailId: detailId ?? this.detailId,
       productId: productId,
       name: name ?? this.name,
       category: category ?? this.category,
@@ -648,10 +849,12 @@ class CartItem {
       qty: qty ?? this.qty,
       subtotal: subtotal ?? this.subtotal,
       weightUnitFactor: weightUnitFactor ?? this.weightUnitFactor,
+      returnedApiQty: returnedApiQty ?? this.returnedApiQty,
     );
   }
 
   Map<String, dynamic> toJson() => {
+        'detailId': detailId,
         'productId': productId,
         'name': name,
         'category': category,
@@ -662,9 +865,11 @@ class CartItem {
         'qty': qty,
         'subtotal': subtotal,
         'weightUnitFactor': weightUnitFactor,
+        'returnedApiQty': returnedApiQty,
       };
 
   factory CartItem.fromJson(Map<String, dynamic> json) => CartItem(
+        detailId: (json['detailId'] as num?)?.toInt(),
         productId: (json['productId'] ?? '').toString(),
         name: (json['name'] ?? '').toString(),
         category: (json['category'] ?? 'sembako').toString(),
@@ -675,6 +880,7 @@ class CartItem {
         qty: (json['qty'] as num?)?.toDouble() ?? 1,
         subtotal: (json['subtotal'] as num?)?.toInt() ?? 0,
         weightUnitFactor: (json['weightUnitFactor'] as num?)?.toInt() ?? 1,
+        returnedApiQty: (json['returnedApiQty'] as num?)?.toInt() ?? 0,
       );
 }
 
@@ -749,6 +955,9 @@ class TransactionRecord {
   final int subtotal;
   final int discountAmount;
   final int total;
+  final int totalReturned;
+  final bool isCancelled;
+  final String? cancelReason;
   final String paymentMethodId;
   final String paymentMethodName;
   final String paymentAccountNumber;
@@ -776,6 +985,9 @@ class TransactionRecord {
     required this.subtotal,
     required this.discountAmount,
     required this.total,
+    this.totalReturned = 0,
+    this.isCancelled = false,
+    this.cancelReason,
     this.paymentMethodId = 'pm-tunai',
     this.paymentMethodName = 'Tunai',
     this.paymentAccountNumber = '',
@@ -805,6 +1017,9 @@ class TransactionRecord {
     int? subtotal,
     int? discountAmount,
     int? total,
+    int? totalReturned,
+    bool? isCancelled,
+    String? cancelReason,
     int? paidAmount,
     int? changeAmount,
   }) {
@@ -827,6 +1042,9 @@ class TransactionRecord {
       subtotal: subtotal ?? this.subtotal,
       discountAmount: discountAmount ?? this.discountAmount,
       total: total ?? this.total,
+      totalReturned: totalReturned ?? this.totalReturned,
+      isCancelled: isCancelled ?? this.isCancelled,
+      cancelReason: cancelReason ?? this.cancelReason,
       paymentMethodId: paymentMethodId,
       paymentMethodName: paymentMethodName,
       paymentAccountNumber: paymentAccountNumber,
@@ -885,6 +1103,9 @@ class TransactionRecord {
         'subtotal': subtotal,
         'discountAmount': discountAmount,
         'total': total,
+        'totalReturned': totalReturned,
+        'isCancelled': isCancelled,
+        'cancelReason': cancelReason,
         'paymentMethodId': paymentMethodId,
         'paymentMethodName': paymentMethodName,
         'paymentAccountNumber': paymentAccountNumber,
@@ -922,6 +1143,9 @@ class TransactionRecord {
       subtotal: (json['subtotal'] as num?)?.toInt() ?? 0,
       discountAmount: (json['discountAmount'] as num?)?.toInt() ?? 0,
       total: (json['total'] as num?)?.toInt() ?? 0,
+      totalReturned: (json['totalReturned'] as num?)?.toInt() ?? 0,
+      isCancelled: json['isCancelled'] == true,
+      cancelReason: json['cancelReason']?.toString(),
       paymentMethodId: (json['paymentMethodId'] ?? '1').toString(),
       paymentMethodName: (json['paymentMethodName'] ?? 'Tunai').toString(),
       paymentAccountNumber: (json['paymentAccountNumber'] ?? '').toString(),
@@ -1047,5 +1271,260 @@ class BarcodeMatchResult {
     required this.product,
     required this.qty,
     this.subtotalOverride,
+  });
+}
+
+class WarehouseLocation {
+  final String id;
+  final String name;
+  final String address;
+
+  const WarehouseLocation({
+    required this.id,
+    required this.name,
+    this.address = '',
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'address': address,
+      };
+
+  factory WarehouseLocation.fromJson(Map<String, dynamic> json) =>
+      WarehouseLocation(
+        id: (json['id'] ?? '').toString(),
+        name: (json['name'] ?? '').toString(),
+        address: (json['address'] ?? '').toString(),
+      );
+}
+
+class ShiftMethodRecap {
+  final String methodName;
+  final String jenis;
+  final int cashIn;
+  final int cashOut;
+
+  const ShiftMethodRecap({
+    required this.methodName,
+    required this.jenis,
+    required this.cashIn,
+    required this.cashOut,
+  });
+}
+
+class ShiftRecap {
+  final List<ShiftMethodRecap> perMethod;
+  final int transactionCount;
+  final int cashIn;
+  final int cashOut;
+  final int cashExpenses;
+  final int expectedCash;
+
+  const ShiftRecap({
+    required this.perMethod,
+    required this.transactionCount,
+    required this.cashIn,
+    required this.cashOut,
+    required this.cashExpenses,
+    required this.expectedCash,
+  });
+}
+
+class ShiftRecord {
+  final int id;
+  final String userId;
+  final String userName;
+  final String lokasiId;
+  final String lokasiName;
+  final DateTime openedAt;
+  final int openingCash;
+  final DateTime? closedAt;
+  final String? closedByName;
+  final int? expectedCash;
+  final int? actualCash;
+  final int? difference;
+  final String? note;
+  final ShiftRecap? recap;
+
+  const ShiftRecord({
+    required this.id,
+    required this.userId,
+    required this.userName,
+    required this.lokasiId,
+    required this.lokasiName,
+    required this.openedAt,
+    required this.openingCash,
+    this.closedAt,
+    this.closedByName,
+    this.expectedCash,
+    this.actualCash,
+    this.difference,
+    this.note,
+    this.recap,
+  });
+
+  bool get isOpen => closedAt == null;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'userId': userId,
+        'userName': userName,
+        'lokasiId': lokasiId,
+        'lokasiName': lokasiName,
+        'openedAt': openedAt.toIso8601String(),
+        'openingCash': openingCash,
+        'closedAt': closedAt?.toIso8601String(),
+        'closedByName': closedByName,
+        'expectedCash': expectedCash,
+        'actualCash': actualCash,
+        'difference': difference,
+        'note': note,
+      };
+
+  factory ShiftRecord.fromJson(Map<String, dynamic> json) => ShiftRecord(
+        id: (json['id'] as num).toInt(),
+        userId: (json['userId'] ?? '').toString(),
+        userName: (json['userName'] ?? '').toString(),
+        lokasiId: (json['lokasiId'] ?? '').toString(),
+        lokasiName: (json['lokasiName'] ?? '').toString(),
+        openedAt: DateTime.tryParse((json['openedAt'] ?? '').toString()) ??
+            DateTime.now(),
+        openingCash: (json['openingCash'] as num?)?.toInt() ?? 0,
+        closedAt: json['closedAt'] != null
+            ? DateTime.tryParse(json['closedAt'].toString())
+            : null,
+        closedByName: json['closedByName']?.toString(),
+        expectedCash: (json['expectedCash'] as num?)?.toInt(),
+        actualCash: (json['actualCash'] as num?)?.toInt(),
+        difference: (json['difference'] as num?)?.toInt(),
+        note: json['note']?.toString(),
+      );
+}
+
+class OpnameBatchItem {
+  final int barangId;
+  final String barcode;
+  final String barangName;
+  final String satuanKecil;
+  final bool isWeighted;
+  final String? expiryDate; // YYYY-MM-DD or null
+  final bool isExpired;
+  final int systemStock; // in small units (or grams for weighted)
+
+  const OpnameBatchItem({
+    required this.barangId,
+    required this.barcode,
+    required this.barangName,
+    required this.satuanKecil,
+    required this.isWeighted,
+    this.expiryDate,
+    this.isExpired = false,
+    required this.systemStock,
+  });
+}
+
+class OpnameDetailRecord {
+  final String barangName;
+  final String satuanKecil;
+  final bool isWeighted;
+  final String? expiryDate;
+  final int systemStock;
+  final int physicalStock;
+  final int diff;
+  final OpnameReason? reason;
+  final int valueImpact;
+
+  const OpnameDetailRecord({
+    required this.barangName,
+    required this.satuanKecil,
+    required this.isWeighted,
+    this.expiryDate,
+    required this.systemStock,
+    required this.physicalStock,
+    required this.diff,
+    this.reason,
+    required this.valueImpact,
+  });
+}
+
+class OpnameRecord {
+  final int id;
+  final String noOpname;
+  final DateTime date;
+  final String lokasiName;
+  final String userName;
+  final String note;
+  final int valueDiff;
+  final List<OpnameDetailRecord> details;
+
+  const OpnameRecord({
+    required this.id,
+    required this.noOpname,
+    required this.date,
+    required this.lokasiName,
+    required this.userName,
+    this.note = '',
+    required this.valueDiff,
+    this.details = const [],
+  });
+}
+
+class ExpenseCategory {
+  final String id;
+  final String name;
+  final bool active;
+
+  const ExpenseCategory({
+    required this.id,
+    required this.name,
+    this.active = true,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'active': active,
+      };
+
+  factory ExpenseCategory.fromJson(Map<String, dynamic> json) =>
+      ExpenseCategory(
+        id: (json['id'] ?? '').toString(),
+        name: (json['name'] ?? '').toString(),
+        active: json['active'] != false,
+      );
+}
+
+class CashExpenseRecord {
+  final int id;
+  final String date; // YYYY-MM-DD
+  final String categoryId;
+  final String categoryName;
+  final String? lokasiName;
+  final int amount;
+  final String description;
+  final String paymentMethodName;
+  final bool fromCashDrawer;
+  final String userName;
+  final DateTime recordedAt;
+  final bool isCancelled;
+  final String? cancelReason;
+  final bool canCancel;
+
+  const CashExpenseRecord({
+    required this.id,
+    required this.date,
+    required this.categoryId,
+    required this.categoryName,
+    this.lokasiName,
+    required this.amount,
+    this.description = '',
+    required this.paymentMethodName,
+    this.fromCashDrawer = true,
+    required this.userName,
+    required this.recordedAt,
+    this.isCancelled = false,
+    this.cancelReason,
+    this.canCancel = true,
   });
 }
