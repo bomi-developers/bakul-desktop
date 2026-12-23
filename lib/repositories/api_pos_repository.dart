@@ -74,6 +74,20 @@ class ApiPosRepository implements PosRepository {
   }
 
   @override
+  Future<EmployeeUser> verifySuperAdmin({
+    required String email,
+    required String password,
+    String? customBaseUrl,
+  }) async {
+    final dto = await client.verifySuperAdmin(
+      email: email,
+      password: password,
+      customBaseUrl: customBaseUrl,
+    );
+    return dto.toEmployeeUser();
+  }
+
+  @override
   Future<MasterDataSnapshot> fetchMasterData({String? activeKiosId}) async {
     final kiosFuture = client.fetchAllKios();
     final methodsFuture = client.fetchAllMetodePembayaran();

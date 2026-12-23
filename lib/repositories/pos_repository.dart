@@ -58,6 +58,13 @@ abstract class PosRepository {
   });
   Future<void> logout();
 
+  /// Verifies Super Admin credentials without changing current active session.
+  Future<EmployeeUser> verifySuperAdmin({
+    required String email,
+    required String password,
+    String? customBaseUrl,
+  });
+
   // Master Data
   Future<MasterDataSnapshot> fetchMasterData({String? activeKiosId});
   Future<List<Product>> fetchProductsForKios(String kiosId);

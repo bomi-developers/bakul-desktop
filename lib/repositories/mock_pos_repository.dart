@@ -182,6 +182,40 @@ class MockPosRepository implements PosRepository {
   }
 
   @override
+  Future<EmployeeUser> verifySuperAdmin({
+    required String email,
+    required String password,
+    String? customBaseUrl,
+  }) async {
+    _checkOnline();
+    final u = email.trim().toLowerCase();
+    final p = password.trim();
+    if ((u == 'developer@bakul.test' || u == 'superadmin') &&
+        (p == 'password' || p == '123')) {
+      return const EmployeeUser(
+        id: 'u-super-admin',
+        name: 'Developer',
+        username: 'developer',
+        email: 'developer@bakul.test',
+        phone: '-',
+        role: UserRole.admin,
+        password: '',
+        roleName: 'Super Admin',
+      );
+    }
+    for (final user in _users) {
+      if ((user.username.toLowerCase() == u || user.email.toLowerCase() == u) &&
+          user.password == p) {
+        return user;
+      }
+    }
+    throw const ApiException(
+      statusCode: 422,
+      message: 'Email atau password salah.',
+    );
+  }
+
+  @override
   Future<MasterDataSnapshot> fetchMasterData({String? activeKiosId}) async {
     _checkOnline();
     fetchMasterCallCount++;

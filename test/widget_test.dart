@@ -130,11 +130,24 @@ void main() {
       expect(find.text('Stok Gudang Pusat'), findsOneWidget);
       expect(find.text('Minta ke Kios'), findsWidgets);
 
-      // 7. Daily Report as Kasir -> no Admin Cashier dropdown
+      // 7. Daily Report as Kasir -> calendar strip defaults to today, export buttons visible, clicking yesterday updates table
       await tester.tap(find.byKey(const ValueKey('nav_daily_report')));
       await tester.pump(const Duration(milliseconds: 200));
       expect(find.byKey(const ValueKey('btn_report_date_picker')), findsOneWidget);
+      expect(find.byKey(const ValueKey('btn_report_export_excel')), findsOneWidget);
+      expect(find.byKey(const ValueKey('btn_report_export_pdf')), findsOneWidget);
+      expect(find.byKey(const ValueKey('btn_report_print')), findsOneWidget);
+      expect(find.textContaining('Transaksi Hari Ini'), findsOneWidget);
       expect(find.byKey(const ValueKey('dropdown_report_cashier_filter')), findsNothing);
+
+      // Click yesterday in the top calendar strip -> switches away from "Hari Ini" and shows yesterday's data
+      final yest = DateTime.now().subtract(const Duration(days: 1));
+      final yestKey =
+          'cal_day_${yest.year}-${yest.month.toString().padLeft(2, '0')}-${yest.day.toString().padLeft(2, '0')}';
+      await tester.tap(find.byKey(ValueKey(yestKey)));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.textContaining('Transaksi Hari Ini'), findsNothing);
+      expect(find.text('Hari Ini'), findsOneWidget);
 
       // 8. Account Modal -> Logout -> Login as Admin -> Daily Report shows Cashier filter
       await tester.tap(find.byKey(const ValueKey('btn_topbar_account')));
