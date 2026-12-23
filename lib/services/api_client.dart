@@ -161,6 +161,17 @@ class ApiClient {
         (json) => LokasiDto.fromJson(json),
       );
 
+  Future<List<LokasiDto>> fetchAllGudang() => _fetchAllPages<LokasiDto>(
+        '/gudang',
+        (json) => LokasiDto.fromJson(json),
+      );
+
+  Future<List<KategoriBiayaDto>> fetchAllKategoriBiaya() =>
+      _fetchAllPages<KategoriBiayaDto>(
+        '/kategori-biaya',
+        (json) => KategoriBiayaDto.fromJson(json),
+      );
+
   Future<List<MetodePembayaranDto>> fetchAllMetodePembayaran() =>
       _fetchAllPages<MetodePembayaranDto>(
         '/metode-pembayaran',
@@ -216,6 +227,14 @@ class ApiClient {
       return KontakDto.fromJson(
         Map<String, dynamic>.from(res.data!['data'] as Map),
       );
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  Future<void> deleteCustomer(int id) async {
+    try {
+      await _dio.delete<Map<String, dynamic>>('/customer/$id');
     } on DioException catch (e) {
       throw _mapError(e);
     }
@@ -378,6 +397,342 @@ class ApiClient {
         },
       );
       return LaporanKasirHarianDto.fromJson(
+        Map<String, dynamic>.from(res.data!['data'] as Map),
+      );
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  // ==================== BATAL & RETUR PENJUALAN ====================
+
+  Future<PenjualanDto> cancelPenjualan(
+    int id, {
+    required String alasan,
+    int? idMetodePembayaran,
+  }) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/penjualan/$id/batal',
+        data: {
+          'alasan': alasan.trim(),
+          'id_metode_pembayaran': ?idMetodePembayaran,
+        },
+      );
+      return PenjualanDto.fromJson(
+        Map<String, dynamic>.from(res.data!['data'] as Map),
+      );
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  Future<PenjualanDto> returnPenjualan(
+    int id, {
+    required String alasan,
+    int? idMetodePembayaran,
+    required List<Map<String, dynamic>> items,
+  }) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/penjualan/$id/retur',
+        data: {
+          'alasan': alasan.trim(),
+          'id_metode_pembayaran': ?idMetodePembayaran,
+          'items': items,
+        },
+      );
+      return PenjualanDto.fromJson(
+        Map<String, dynamic>.from(res.data!['data'] as Map),
+      );
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  // ==================== SHIFT KASIR ====================
+
+  Future<ShiftDto?> fetchActiveShift() async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>('/shift/aktif');
+      final data = res.data?['data'];
+      if (data is! Map) return null;
+      return ShiftDto.fromJson(Map<String, dynamic>.from(data));
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  Future<ShiftDto> openShift({
+    int? idLokasi,
+    required int modalAwal,
+  }) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/shift',
+        data: {
+          'id_lokasi': ?idLokasi,
+          'modal_awal': modalAwal,
+        },
+      );
+      return ShiftDto.fromJson(
+        Map<String, dynamic>.from(res.data!['data'] as Map),
+      );
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  Future<ShiftDto> closeShift(
+    int shiftId, {
+    required int uangFisik,
+    String? catatan,
+  }) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/shift/$shiftId/tutup',
+        data: {
+          'uang_fisik': uangFisik,
+          if (catatan != null && catatan.trim().isNotEmpty)
+            'catatan': catatan.trim(),
+        },
+      );
+      return ShiftDto.fromJson(
+        Map<String, dynamic>.from(res.data!['data'] as Map),
+      );
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  Future<List<ShiftDto>> fetchShiftList({
+    int? idLokasi,
+    String? status,
+    int perPage = 50,
+  }) async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/shift',
+        queryParameters: {
+          'per_page': perPage,
+          'id_lokasi': ?idLokasi,
+          if (status != null && status.isNotEmpty) 'status': status,
+        },
+      );
+      final list = (res.data?['data'] as List<dynamic>? ?? const []);
+      return list
+          .map((e) => ShiftDto.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  Future<ShiftDto> fetchShiftDetail(int shiftId) async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>('/shift/$shiftId');
+      return ShiftDto.fromJson(
+        Map<String, dynamic>.from(res.data!['data'] as Map),
+      );
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  // ==================== PERMINTAAN BARANG KIOS ====================
+
+  Future<List<PermintaanDto>> fetchPermintaanList({
+    String? status,
+    int? idLokasi,
+    String? diubahSejak,
+    int perPage = 100,
+  }) async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/permintaan',
+        queryParameters: {
+          'per_page': perPage,
+          if (status != null && status.isNotEmpty) 'status': status,
+          'id_lokasi': ?idLokasi,
+          if (diubahSejak != null && diubahSejak.isNotEmpty)
+            'diubah_sejak': diubahSejak,
+        },
+      );
+      final list = (res.data?['data'] as List<dynamic>? ?? const []);
+      return list
+          .map(
+            (e) => PermintaanDto.fromJson(Map<String, dynamic>.from(e as Map)),
+          )
+          .toList();
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  Future<PermintaanDto> createPermintaan(Map<String, dynamic> payload) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/permintaan',
+        data: payload,
+      );
+      return PermintaanDto.fromJson(
+        Map<String, dynamic>.from(res.data!['data'] as Map),
+      );
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  Future<PermintaanDto> fetchPermintaanDetail(int id) async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>('/permintaan/$id');
+      return PermintaanDto.fromJson(
+        Map<String, dynamic>.from(res.data!['data'] as Map),
+      );
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  Future<PermintaanDto> cancelPermintaan(int id, {String? alasan}) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/permintaan/$id/batal',
+        data: {
+          if (alasan != null && alasan.trim().isNotEmpty)
+            'alasan': alasan.trim(),
+        },
+      );
+      return PermintaanDto.fromJson(
+        Map<String, dynamic>.from(res.data!['data'] as Map),
+      );
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  // ==================== STOK OPNAME ====================
+
+  Future<List<OpnameBatchDto>> fetchOpnameBatches(int lokasiId) async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/opname/batch',
+        queryParameters: {'id_lokasi': lokasiId},
+      );
+      final list = (res.data?['data'] as List<dynamic>? ?? const []);
+      return list
+          .map(
+            (e) => OpnameBatchDto.fromJson(Map<String, dynamic>.from(e as Map)),
+          )
+          .toList();
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  Future<List<OpnameDto>> fetchOpnameList({
+    int? idLokasi,
+    int perPage = 50,
+  }) async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/opname',
+        queryParameters: {
+          'per_page': perPage,
+          'id_lokasi': ?idLokasi,
+        },
+      );
+      final list = (res.data?['data'] as List<dynamic>? ?? const []);
+      return list
+          .map((e) => OpnameDto.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  Future<OpnameDto> createOpname({
+    required int idLokasi,
+    String? catatan,
+    required List<Map<String, dynamic>> items,
+  }) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/opname',
+        data: {
+          'id_lokasi': idLokasi,
+          if (catatan != null && catatan.trim().isNotEmpty)
+            'catatan': catatan.trim(),
+          'items': items,
+        },
+      );
+      return OpnameDto.fromJson(
+        Map<String, dynamic>.from(res.data!['data'] as Map),
+      );
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  // ==================== BIAYA / PENGELUARAN LACI KASIR ====================
+
+  Future<List<BiayaDto>> fetchBiayaList({
+    int? idLokasi,
+    int perPage = 50,
+  }) async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/biaya',
+        queryParameters: {
+          'per_page': perPage,
+          'id_lokasi': ?idLokasi,
+        },
+      );
+      final list = (res.data?['data'] as List<dynamic>? ?? const []);
+      return list
+          .map((e) => BiayaDto.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  Future<BiayaDto> createBiaya({
+    required String tanggal,
+    required int idKategoriBiaya,
+    int? idLokasi,
+    required int jumlah,
+    String? keterangan,
+    required int idMetodePembayaran,
+  }) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/biaya',
+        data: {
+          'tanggal': tanggal,
+          'id_kategori_biaya': idKategoriBiaya,
+          'id_lokasi': ?idLokasi,
+          'jumlah': jumlah,
+          if (keterangan != null && keterangan.trim().isNotEmpty)
+            'keterangan': keterangan.trim(),
+          'id_metode_pembayaran': idMetodePembayaran,
+        },
+      );
+      return BiayaDto.fromJson(
+        Map<String, dynamic>.from(res.data!['data'] as Map),
+      );
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  Future<BiayaDto> cancelBiaya(int id, {required String alasan}) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/biaya/$id/batal',
+        data: {'alasan': alasan.trim()},
+      );
+      return BiayaDto.fromJson(
         Map<String, dynamic>.from(res.data!['data'] as Map),
       );
     } on DioException catch (e) {

@@ -8,11 +8,13 @@ import 'modal_shell.dart';
 class ReceiptModal extends StatelessWidget {
   final TransactionRecord transaction;
   final VoidCallback onSimulatePrint;
+  final VoidCallback? onReturnOrCancel;
 
   const ReceiptModal({
     super.key,
     required this.transaction,
     required this.onSimulatePrint,
+    this.onReturnOrCancel,
   });
 
   @override
@@ -92,6 +94,54 @@ class ReceiptModal extends StatelessWidget {
                   ),
 
                   const _DashedReceiptDivider(),
+
+                  if (trx.isCancelled) ...[
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 5,
+                      ),
+                      margin: const EdgeInsets.only(bottom: 8),
+                      decoration: BoxDecoration(
+                        color: PosColors.dangerSoft,
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: PosColors.dangerBorder),
+                      ),
+                      child: Text(
+                        'TRANSAKSI DIBATALKAN${trx.cancelReason != null && trx.cancelReason!.isNotEmpty ? ': ${trx.cancelReason}' : ''}',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                          color: PosColors.danger,
+                        ),
+                      ),
+                    ),
+                  ],
+
+                  if (trx.totalReturned > 0) ...[
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      margin: const EdgeInsets.only(bottom: 8),
+                      decoration: BoxDecoration(
+                        color: PosColors.amberSoft,
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: PosColors.amberBorder),
+                      ),
+                      child: Text(
+                        'Total Retur: ${formatRupiah(trx.totalReturned)}',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: PosColors.amber,
+                        ),
+                      ),
+                    ),
+                  ],
 
                   if (trx.isUnsynced) ...[
                     Container(
@@ -245,6 +295,28 @@ class ReceiptModal extends StatelessWidget {
             ),
           ),
           footerActions: [
+            if (onReturnOrCancel != null)
+              OutlinedButton.icon(
+                onPressed: onReturnOrCancel,
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: PosColors.dangerSoft,
+                  foregroundColor: PosColors.danger,
+                  side: const BorderSide(color: PosColors.dangerBorder),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 11,
+                  ),
+                  minimumSize: const Size(0, 40),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                icon: const Icon(Icons.assignment_return_outlined, size: 15),
+                label: const Text(
+                  'Retur / Batal',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                ),
+              ),
             PosSecondaryBtn(
               label: 'Cetak Struk (P)',
               icon: Icons.print_outlined,

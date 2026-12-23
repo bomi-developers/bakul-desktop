@@ -26,6 +26,12 @@ class _WarehouseRequestsPageState extends State<WarehouseRequestsPage> {
   String _statusFilter = 'all'; // 'all' | 'pending' | 'shipped' | 'received'
 
   @override
+  void initState() {
+    super.initState();
+    widget.controller.refreshWarehouseRequests();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final ctrl = widget.controller;
     final allRequests = ctrl.warehouseRequests;
@@ -225,6 +231,12 @@ class _WarehouseRequestsPageState extends State<WarehouseRequestsPage> {
                               setState(() => _statusFilter = 'received'),
                         ),
                         const Spacer(),
+                        PosSecondaryBtn(
+                          label: 'Segarkan',
+                          icon: Icons.refresh_rounded,
+                          onTap: () => ctrl.refreshWarehouseRequests(),
+                        ),
+                        const SizedBox(width: 8),
                         PosPrimaryBtn(
                           label: 'Buat Permintaan',
                           icon: Icons.add_rounded,
@@ -257,6 +269,7 @@ class _WarehouseRequestsPageState extends State<WarehouseRequestsPage> {
                                 final req = filtered[index];
                                 return _RequestCard(
                                   request: req,
+                                  isDemoMode: ctrl.isDemoMode,
                                   onMarkShipped: () =>
                                       ctrl.markRequestShipped(req.id),
                                   onReceive: () =>
@@ -280,12 +293,14 @@ class _WarehouseRequestsPageState extends State<WarehouseRequestsPage> {
 
 class _RequestCard extends StatelessWidget {
   final WarehouseRequest request;
+  final bool isDemoMode;
   final VoidCallback onMarkShipped;
   final VoidCallback onReceive;
   final VoidCallback onCancel;
 
   const _RequestCard({
     required this.request,
+    required this.isDemoMode,
     required this.onMarkShipped,
     required this.onReceive,
     required this.onCancel,
@@ -309,6 +324,11 @@ class _RequestCard extends StatelessWidget {
       case RequestStatus.received:
         statusBg = PosColors.primarySoft;
         statusFg = PosColors.primary;
+        break;
+      case RequestStatus.rejected:
+      case RequestStatus.cancelled:
+        statusBg = PosColors.dangerSoft;
+        statusFg = PosColors.danger;
         break;
     }
 
@@ -348,6 +368,28 @@ class _RequestCard extends StatelessWidget {
                   ),
                 ),
               ),
+              if (req.isPendingSync) ...[
+                const SizedBox(width: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: PosColors.amberSoft,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: PosColors.amberBorder),
+                  ),
+                  child: const Text(
+                    'Antrean Offline',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: PosColors.amber,
+                    ),
+                  ),
+                ),
+              ],
               if (req.priority == RequestPriority.urgent) ...[
                 const SizedBox(width: 6),
                 Container(
@@ -384,38 +426,54 @@ class _RequestCard extends StatelessWidget {
 
               // Workflow Action Buttons
               if (req.status == RequestStatus.pending) ...[
-                PosSecondaryBtn(
-                  label: 'Tandai Dikirim',
-                  icon: Icons.local_shipping_outlined,
-                  onTap: onMarkShipped,
-                ),
-                const SizedBox(width: 6),
+                if (isDemoMode) ...[
+                  PosSecondaryBtn(
+                    label: 'Tandai Dikirim',
+                    icon: Icons.local_shipping_outlined,
+                    onTap: onMarkShipped,
+                  ),
+                  const SizedBox(width: 6),
+                ],
                 PosGhostBtn(label: 'Batalkan', onTap: onCancel),
-              ] else if (req.status == RequestStatus.shipped) ...[
+              ] else if (req.status == RequestStatus.shipped && isDemoMode) ...[
                 PosPrimaryBtn(
                   label: 'Terima Barang ke Toko',
                   icon: Icons.check_circle_outline_rounded,
                   onTap: onReceive,
                 ),
-              ] else ...[
-                const Row(
+              ] else if (req.status == RequestStatus.received) ...[
+                Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(
+                    const Icon(
                       Icons.verified_rounded,
                       size: 16,
                       color: PosColors.primary,
                     ),
-                    SizedBox(width: 5),
+                    const SizedBox(width: 5),
                     Text(
-                      'Sudah Masuk Stok Toko',
-                      style: TextStyle(
+                      req.mutasiNo != null
+                          ? 'Dikirim (${req.mutasiNo})'
+                          : 'Sudah Masuk Stok Toko',
+                      style: const TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
                         color: PosColors.primary,
                       ),
                     ),
                   ],
+                ),
+              ] else if (req.reason != null && req.reason!.isNotEmpty) ...[
+                Flexible(
+                  child: Text(
+                    'Alasan: ${req.reason}',
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: PosColors.danger,
+                    ),
+                  ),
                 ),
               ],
             ],

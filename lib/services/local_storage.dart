@@ -92,6 +92,22 @@ abstract class LocalStorage {
 
   Future<List<HeldOrder>> loadHeldOrders();
   Future<void> saveHeldOrders(List<HeldOrder> items);
+
+  // New caches: Active Shift, Warehouses, Expense Categories, Warehouse Requests
+  Future<ShiftRecord?> loadActiveShift();
+  Future<void> saveActiveShift(ShiftRecord? shift);
+
+  Future<List<WarehouseLocation>> loadWarehouseList();
+  Future<void> saveWarehouseList(List<WarehouseLocation> items);
+
+  Future<List<ExpenseCategory>> loadExpenseCategories();
+  Future<void> saveExpenseCategories(List<ExpenseCategory> items);
+
+  Future<List<WarehouseRequest>> loadWarehouseRequests();
+  Future<void> saveWarehouseRequests(List<WarehouseRequest> items);
+
+  Future<List<WarehouseRequest>> loadPendingRequests();
+  Future<void> savePendingRequests(List<WarehouseRequest> items);
 }
 
 /// Production desktop local store: SharedPreferences for small metadata/session,
@@ -104,6 +120,7 @@ class DiskLocalStorage implements LocalStorage {
   static const _kTokenExpiry = 'bakul_token_expires_at';
   static const _kUserJson = 'bakul_current_user_json';
   static const _kActiveKiosJson = 'bakul_active_kios_json';
+  static const _kActiveShiftJson = 'bakul_active_shift_json';
 
   SharedPreferences? _prefs;
   Directory? _cacheDir;
@@ -298,6 +315,7 @@ class DiskLocalStorage implements LocalStorage {
     await prefs.remove(_kTokenExpiry);
     await prefs.remove(_kUserJson);
     await prefs.remove(_kActiveKiosJson);
+    await prefs.remove(_kActiveShiftJson);
   }
 
   @override
@@ -403,6 +421,82 @@ class DiskLocalStorage implements LocalStorage {
         'held_orders.json',
         items.map((e) => e.toJson()).toList(),
       );
+
+  @override
+  Future<ShiftRecord?> loadActiveShift() async {
+    final prefs = await _ensurePrefs;
+    final raw = prefs.getString(_kActiveShiftJson);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      return ShiftRecord.fromJson(
+        Map<String, dynamic>.from(jsonDecode(raw) as Map),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> saveActiveShift(ShiftRecord? shift) async {
+    final prefs = await _ensurePrefs;
+    if (shift == null) {
+      await prefs.remove(_kActiveShiftJson);
+    } else {
+      await prefs.setString(_kActiveShiftJson, jsonEncode(shift.toJson()));
+    }
+  }
+
+  @override
+  Future<List<WarehouseLocation>> loadWarehouseList() async {
+    final raw = await _readJsonList('gudang_list.json');
+    return raw.map(WarehouseLocation.fromJson).toList();
+  }
+
+  @override
+  Future<void> saveWarehouseList(List<WarehouseLocation> items) =>
+      _writeJsonList(
+        'gudang_list.json',
+        items.map((e) => e.toJson()).toList(),
+      );
+
+  @override
+  Future<List<ExpenseCategory>> loadExpenseCategories() async {
+    final raw = await _readJsonList('expense_categories.json');
+    return raw.map(ExpenseCategory.fromJson).toList();
+  }
+
+  @override
+  Future<void> saveExpenseCategories(List<ExpenseCategory> items) =>
+      _writeJsonList(
+        'expense_categories.json',
+        items.map((e) => e.toJson()).toList(),
+      );
+
+  @override
+  Future<List<WarehouseRequest>> loadWarehouseRequests() async {
+    final raw = await _readJsonList('warehouse_requests.json');
+    return raw.map(WarehouseRequest.fromJson).toList();
+  }
+
+  @override
+  Future<void> saveWarehouseRequests(List<WarehouseRequest> items) =>
+      _writeJsonList(
+        'warehouse_requests.json',
+        items.map((e) => e.toJson()).toList(),
+      );
+
+  @override
+  Future<List<WarehouseRequest>> loadPendingRequests() async {
+    final raw = await _readJsonList('pending_requests.json');
+    return raw.map(WarehouseRequest.fromJson).toList();
+  }
+
+  @override
+  Future<void> savePendingRequests(List<WarehouseRequest> items) =>
+      _writeJsonList(
+        'pending_requests.json',
+        items.map((e) => e.toJson()).toList(),
+      );
 }
 
 /// Fast in-memory implementation for unit tests & deterministic widget tests.
@@ -419,6 +513,11 @@ class MemoryLocalStorage implements LocalStorage {
   List<PendingCustomerMutation> _pendingCustomers = [];
   List<TransactionRecord> _cachedTransactions = [];
   List<HeldOrder> _heldOrders = [];
+  ShiftRecord? _activeShift;
+  List<WarehouseLocation> _warehouses = [];
+  List<ExpenseCategory> _expenseCategories = [];
+  List<WarehouseRequest> _warehouseRequests = [];
+  List<WarehouseRequest> _pendingRequests = [];
 
   @override
   Future<void> init() async {}
@@ -525,4 +624,38 @@ class MemoryLocalStorage implements LocalStorage {
   @override
   Future<void> saveHeldOrders(List<HeldOrder> items) async =>
       _heldOrders = List.from(items);
+
+  @override
+  Future<ShiftRecord?> loadActiveShift() async => _activeShift;
+  @override
+  Future<void> saveActiveShift(ShiftRecord? shift) async =>
+      _activeShift = shift;
+
+  @override
+  Future<List<WarehouseLocation>> loadWarehouseList() async =>
+      List.from(_warehouses);
+  @override
+  Future<void> saveWarehouseList(List<WarehouseLocation> items) async =>
+      _warehouses = List.from(items);
+
+  @override
+  Future<List<ExpenseCategory>> loadExpenseCategories() async =>
+      List.from(_expenseCategories);
+  @override
+  Future<void> saveExpenseCategories(List<ExpenseCategory> items) async =>
+      _expenseCategories = List.from(items);
+
+  @override
+  Future<List<WarehouseRequest>> loadWarehouseRequests() async =>
+      List.from(_warehouseRequests);
+  @override
+  Future<void> saveWarehouseRequests(List<WarehouseRequest> items) async =>
+      _warehouseRequests = List.from(items);
+
+  @override
+  Future<List<WarehouseRequest>> loadPendingRequests() async =>
+      List.from(_pendingRequests);
+  @override
+  Future<void> savePendingRequests(List<WarehouseRequest> items) async =>
+      _pendingRequests = List.from(items);
 }

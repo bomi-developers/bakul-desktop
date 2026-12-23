@@ -19,6 +19,8 @@ class AkunDto {
   final String nama;
   final String email;
   final RefDto role;
+  final String? roleTipeLokasi;
+  final LokasiDto? lokasi;
   final List<String> permission;
 
   const AkunDto({
@@ -26,24 +28,39 @@ class AkunDto {
     required this.nama,
     required this.email,
     required this.role,
+    this.roleTipeLokasi,
+    this.lokasi,
     required this.permission,
   });
 
-  factory AkunDto.fromJson(Map<String, dynamic> json) => AkunDto(
-        id: (json['id'] as num).toInt(),
-        nama: (json['nama'] ?? '').toString(),
-        email: (json['email'] ?? '').toString(),
-        role: RefDto.fromJson(Map<String, dynamic>.from(json['role'] as Map)),
-        permission: (json['permission'] as List<dynamic>? ?? const [])
-            .map((e) => e.toString())
-            .toList(),
-      );
+  factory AkunDto.fromJson(Map<String, dynamic> json) {
+    final roleMap = Map<String, dynamic>.from(json['role'] as Map);
+    return AkunDto(
+      id: (json['id'] as num).toInt(),
+      nama: (json['nama'] ?? '').toString(),
+      email: (json['email'] ?? '').toString(),
+      role: RefDto.fromJson(roleMap),
+      roleTipeLokasi: roleMap['tipe_lokasi']?.toString(),
+      lokasi: json['lokasi'] is Map
+          ? LokasiDto.fromJson(
+              Map<String, dynamic>.from(json['lokasi'] as Map),
+            )
+          : null,
+      permission: (json['permission'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+    );
+  }
 
   Map<String, dynamic> toJson() => {
         'id': id,
         'nama': nama,
         'email': email,
-        'role': role.toJson(),
+        'role': {
+          ...role.toJson(),
+          'tipe_lokasi': roleTipeLokasi,
+        },
+        'lokasi': lokasi?.toJson(),
         'permission': permission,
       };
 
@@ -70,6 +87,9 @@ class AkunDto {
       role: toUserRole(),
       password: '',
       roleName: role.nama,
+      roleLocationType: roleTipeLokasi,
+      boundLocationId: lokasi?.id.toString(),
+      boundLocationName: lokasi?.nama,
       permissions: List<String>.unmodifiable(permission),
     );
   }
@@ -133,6 +153,12 @@ class LokasiDto {
         name: nama,
         address: (alamat ?? '').trim().isEmpty ? 'Alamat belum diisi' : alamat!,
         phone: '-',
+      );
+
+  WarehouseLocation toWarehouseLocation() => WarehouseLocation(
+        id: id.toString(),
+        name: nama,
+        address: (alamat ?? '').trim().isEmpty ? 'Alamat belum diisi' : alamat!,
       );
 }
 
@@ -229,6 +255,7 @@ class BarangDto {
   final String satuanKecil;
   final int jumlahPerSatuanBesar;
   final bool kadaluarsa;
+  final bool timbang;
   final int? hargaBeli; // null for kasir without barang.harga-beli
   final int hargaGrosir;
   final int hargaRitel;
@@ -245,6 +272,7 @@ class BarangDto {
     required this.satuanKecil,
     required this.jumlahPerSatuanBesar,
     required this.kadaluarsa,
+    this.timbang = false,
     this.hargaBeli,
     required this.hargaGrosir,
     required this.hargaRitel,
@@ -263,6 +291,7 @@ class BarangDto {
         jumlahPerSatuanBesar:
             (json['jumlah_per_satuan_besar'] as num?)?.toInt() ?? 1,
         kadaluarsa: json['kadaluarsa'] == true,
+        timbang: json['timbang'] == true,
         hargaBeli: (json['harga_beli'] as num?)?.toInt(),
         hargaGrosir: (json['harga_grosir'] as num?)?.toInt() ?? 0,
         hargaRitel: (json['harga_ritel'] as num?)?.toInt() ?? 0,
@@ -280,6 +309,7 @@ class BarangDto {
         'satuan_kecil': satuanKecil,
         'jumlah_per_satuan_besar': jumlahPerSatuanBesar,
         'kadaluarsa': kadaluarsa,
+        'timbang': timbang,
         if (hargaBeli != null) 'harga_beli': hargaBeli,
         'harga_grosir': hargaGrosir,
         'harga_ritel': hargaRitel,
@@ -288,10 +318,10 @@ class BarangDto {
         'stok': stok,
       };
 
-  /// Determines if this backend product uses integer gram/ons sub-units to represent weighted kg sales.
-  /// Per AGENTS.md §5.2 Option A: satuan_kecil == 'gram'/'gr'/'g' with satuan_besar == 'kg' (factor 1000),
-  /// or satuan_kecil == 'ons' (factor 10).
+  /// Backend `timbang: true` stores `satuan_besar = 'kg'`, `satuan_kecil = 'gram'`,
+  /// `jumlah_per_satuan_besar = 1000`, and `harga_ritel` is ALREADY price per kg!
   int get weightSubUnitFactor {
+    if (timbang) return 1000;
     final kecil = satuanKecil.trim().toLowerCase();
     final besar = satuanBesar.trim().toLowerCase();
     if (besar == 'kg' && (kecil == 'gram' || kecil == 'gr' || kecil == 'g')) {
@@ -303,7 +333,7 @@ class BarangDto {
     return 1;
   }
 
-  bool get isWeightedProduct => weightSubUnitFactor > 1;
+  bool get isWeightedProduct => timbang || weightSubUnitFactor > 1;
 
   static String inferCategory(String name) {
     final n = name.toLowerCase();
@@ -353,8 +383,10 @@ class BarangDto {
 
   Product toProduct() {
     final factor = weightSubUnitFactor;
-    final weighted = factor > 1;
-    final displayPrice = weighted ? hargaRitel * factor : hargaRitel;
+    final weighted = isWeightedProduct;
+    // Per backend PenjualanService: when `timbang == true`, `harga_ritel` is already per kg.
+    final displayPrice =
+        timbang ? hargaRitel : (weighted ? hargaRitel * factor : hargaRitel);
     final displayStock = weighted ? stok / factor : stok.toDouble();
     final displayMinStock =
         weighted ? stokMinimum / factor : stokMinimum.toDouble();
@@ -395,10 +427,12 @@ class PenjualanDetailDto {
   final String barangNama;
   final String satuanKecil;
   final String namaSatuan;
+  final bool perKg;
   final int jumlah;
   final int jumlahKecil;
   final int harga;
   final int subtotal;
+  final int diretur;
 
   const PenjualanDetailDto({
     required this.id,
@@ -407,10 +441,12 @@ class PenjualanDetailDto {
     required this.barangNama,
     required this.satuanKecil,
     required this.namaSatuan,
+    this.perKg = false,
     required this.jumlah,
     required this.jumlahKecil,
     required this.harga,
     required this.subtotal,
+    this.diretur = 0,
   });
 
   factory PenjualanDetailDto.fromJson(Map<String, dynamic> json) {
@@ -422,31 +458,37 @@ class PenjualanDetailDto {
       barangNama: (barang['nama'] ?? '').toString(),
       satuanKecil: (barang['satuan_kecil'] ?? 'pcs').toString(),
       namaSatuan: (json['nama_satuan'] ?? 'pcs').toString(),
+      perKg: json['per_kg'] == true,
       jumlah: (json['jumlah'] as num).toInt(),
       jumlahKecil: (json['jumlah_kecil'] as num?)?.toInt() ??
           (json['jumlah'] as num).toInt(),
       harga: (json['harga'] as num).toInt(),
       subtotal: (json['subtotal'] as num).toInt(),
+      diretur: (json['diretur'] as num?)?.toInt() ?? 0,
     );
   }
 
   CartItem toCartItem() {
     final kecil = satuanKecil.trim().toLowerCase();
-    final isGram = kecil == 'gram' || kecil == 'gr' || kecil == 'g';
-    final isOns = kecil == 'ons' || kecil == '100g';
+    final isGram = perKg || kecil == 'gram' || kecil == 'gr' || kecil == 'g';
+    final isOns = !perKg && (kecil == 'ons' || kecil == '100g');
     final isWeight = isGram || isOns;
     final factor = isGram ? 1000 : (isOns ? 10 : 1);
+    // When backend sets `per_kg: true`, `harga` is ALREADY price per kg!
+    final displayPrice = perKg ? harga : (isWeight ? harga * factor : harga);
     return CartItem(
+      detailId: id,
       productId: barangId.toString(),
       name: barangNama,
       category: BarangDto.inferCategory(barangNama),
       image: '',
       saleType: isWeight ? SaleType.weight : SaleType.unit,
       unit: isWeight ? 'kg' : namaSatuan,
-      price: isWeight ? harga * factor : harga,
+      price: displayPrice,
       qty: isWeight ? jumlah / factor : jumlah.toDouble(),
       subtotal: subtotal,
       weightUnitFactor: factor,
+      returnedApiQty: diretur,
     );
   }
 }
@@ -506,10 +548,12 @@ class PenjualanDto {
   final int subtotal;
   final int diskon;
   final int total;
+  final int totalRetur;
   final int dibayar;
   final int sisa;
   final String? jatuhTempo;
   final String? catatan;
+  final String? alasanBatal;
   final List<PenjualanDetailDto>? detail;
   final List<PembayaranDto>? pembayaran;
 
@@ -525,56 +569,66 @@ class PenjualanDto {
     required this.subtotal,
     required this.diskon,
     required this.total,
+    this.totalRetur = 0,
     required this.dibayar,
     required this.sisa,
     this.jatuhTempo,
     this.catatan,
+    this.alasanBatal,
     this.detail,
     this.pembayaran,
   });
 
-  factory PenjualanDto.fromJson(Map<String, dynamic> json) => PenjualanDto(
-        id: (json['id'] as num).toInt(),
-        noInvoice: (json['no_invoice'] ?? '').toString(),
-        tipe: (json['tipe'] ?? 'ritel').toString(),
-        status: (json['status'] ?? 'lunas').toString(),
-        tanggal: DateTime.tryParse((json['tanggal'] ?? '').toString())?.toLocal() ??
-            DateTime.now(),
-        lokasi: LokasiDto.fromJson(
-          Map<String, dynamic>.from(json['lokasi'] as Map),
-        ),
-        customer: json['customer'] is Map
-            ? KontakDto.fromJson(
-                Map<String, dynamic>.from(json['customer'] as Map),
+  factory PenjualanDto.fromJson(Map<String, dynamic> json) {
+    final dibatalkan = json['dibatalkan'] is Map
+        ? Map<String, dynamic>.from(json['dibatalkan'] as Map)
+        : null;
+    return PenjualanDto(
+      id: (json['id'] as num).toInt(),
+      noInvoice: (json['no_invoice'] ?? '').toString(),
+      tipe: (json['tipe'] ?? 'ritel').toString(),
+      status: (json['status'] ?? 'lunas').toString(),
+      tanggal:
+          DateTime.tryParse((json['tanggal'] ?? '').toString())?.toLocal() ??
+              DateTime.now(),
+      lokasi: LokasiDto.fromJson(
+        Map<String, dynamic>.from(json['lokasi'] as Map),
+      ),
+      customer: json['customer'] is Map
+          ? KontakDto.fromJson(
+              Map<String, dynamic>.from(json['customer'] as Map),
+            )
+          : null,
+      user: RefDto.fromJson(Map<String, dynamic>.from(json['user'] as Map)),
+      subtotal: (json['subtotal'] as num).toInt(),
+      diskon: (json['diskon'] as num).toInt(),
+      total: (json['total'] as num).toInt(),
+      totalRetur: (json['total_retur'] as num?)?.toInt() ?? 0,
+      dibayar: (json['dibayar'] as num).toInt(),
+      sisa: (json['sisa'] as num).toInt(),
+      jatuhTempo: json['jatuh_tempo']?.toString(),
+      catatan: json['catatan']?.toString(),
+      alasanBatal: dibatalkan?['alasan']?.toString(),
+      detail: json['detail'] is List
+          ? (json['detail'] as List)
+              .map(
+                (e) => PenjualanDetailDto.fromJson(
+                  Map<String, dynamic>.from(e as Map),
+                ),
               )
-            : null,
-        user: RefDto.fromJson(Map<String, dynamic>.from(json['user'] as Map)),
-        subtotal: (json['subtotal'] as num).toInt(),
-        diskon: (json['diskon'] as num).toInt(),
-        total: (json['total'] as num).toInt(),
-        dibayar: (json['dibayar'] as num).toInt(),
-        sisa: (json['sisa'] as num).toInt(),
-        jatuhTempo: json['jatuh_tempo']?.toString(),
-        catatan: json['catatan']?.toString(),
-        detail: json['detail'] is List
-            ? (json['detail'] as List)
-                .map(
-                  (e) => PenjualanDetailDto.fromJson(
-                    Map<String, dynamic>.from(e as Map),
-                  ),
-                )
-                .toList()
-            : null,
-        pembayaran: json['pembayaran'] is List
-            ? (json['pembayaran'] as List)
-                .map(
-                  (e) => PembayaranDto.fromJson(
-                    Map<String, dynamic>.from(e as Map),
-                  ),
-                )
-                .toList()
-            : null,
-      );
+              .toList()
+          : null,
+      pembayaran: json['pembayaran'] is List
+          ? (json['pembayaran'] as List)
+              .map(
+                (e) => PembayaranDto.fromJson(
+                  Map<String, dynamic>.from(e as Map),
+                ),
+              )
+              .toList()
+          : null,
+    );
+  }
 
   TransactionRecord toTransactionRecord({
     String? localId,
@@ -610,6 +664,9 @@ class PenjualanDto {
       subtotal: subtotal,
       discountAmount: diskon,
       total: total,
+      totalReturned: totalRetur,
+      isCancelled: status == 'batal' || alasanBatal != null,
+      cancelReason: alasanBatal,
       paymentMethodId: methodId,
       paymentMethodName: methodName,
       paymentAccountNumber: accountNumber,
@@ -759,4 +816,437 @@ class LaporanKasirHarianDto {
           .toList(),
     );
   }
+}
+
+// ==================== SHIFT KASIR ====================
+
+class ShiftDto {
+  final int id;
+  final RefDto user;
+  final LokasiDto lokasi;
+  final DateTime dibukaAt;
+  final int modalAwal;
+  final DateTime? ditutupAt;
+  final RefDto? userTutup;
+  final int? uangSeharusnya;
+  final int? uangFisik;
+  final int? selisih;
+  final String? catatan;
+  final ShiftRecap? rekap;
+
+  const ShiftDto({
+    required this.id,
+    required this.user,
+    required this.lokasi,
+    required this.dibukaAt,
+    required this.modalAwal,
+    this.ditutupAt,
+    this.userTutup,
+    this.uangSeharusnya,
+    this.uangFisik,
+    this.selisih,
+    this.catatan,
+    this.rekap,
+  });
+
+  factory ShiftDto.fromJson(Map<String, dynamic> json) {
+    ShiftRecap? recap;
+    if (json['rekap'] is Map) {
+      final r = Map<String, dynamic>.from(json['rekap'] as Map);
+      final methods = (r['per_metode'] as List<dynamic>? ?? const []).map((m) {
+        final mm = Map<String, dynamic>.from(m as Map);
+        final metode = Map<String, dynamic>.from(mm['metode'] as Map);
+        return ShiftMethodRecap(
+          methodName: (metode['nama'] ?? '').toString(),
+          jenis: (metode['jenis'] ?? 'tunai').toString(),
+          cashIn: (mm['masuk'] as num?)?.toInt() ?? 0,
+          cashOut: (mm['keluar'] as num?)?.toInt() ?? 0,
+        );
+      }).toList();
+      recap = ShiftRecap(
+        perMethod: methods,
+        transactionCount: (r['jumlah_transaksi'] as num?)?.toInt() ?? 0,
+        cashIn: (r['tunai_masuk'] as num?)?.toInt() ?? 0,
+        cashOut: (r['tunai_keluar'] as num?)?.toInt() ?? 0,
+        cashExpenses: (r['biaya_tunai'] as num?)?.toInt() ?? 0,
+        expectedCash: (r['uang_seharusnya'] as num?)?.toInt() ?? 0,
+      );
+    }
+
+    return ShiftDto(
+      id: (json['id'] as num).toInt(),
+      user: RefDto.fromJson(Map<String, dynamic>.from(json['user'] as Map)),
+      lokasi: LokasiDto.fromJson(
+        Map<String, dynamic>.from(json['lokasi'] as Map),
+      ),
+      dibukaAt:
+          DateTime.tryParse((json['dibuka_at'] ?? '').toString())?.toLocal() ??
+              DateTime.now(),
+      modalAwal: (json['modal_awal'] as num?)?.toInt() ?? 0,
+      ditutupAt: json['ditutup_at'] != null
+          ? DateTime.tryParse(json['ditutup_at'].toString())?.toLocal()
+          : null,
+      userTutup: json['user_tutup'] is Map
+          ? RefDto.fromJson(
+              Map<String, dynamic>.from(json['user_tutup'] as Map),
+            )
+          : null,
+      uangSeharusnya: (json['uang_seharusnya'] as num?)?.toInt(),
+      uangFisik: (json['uang_fisik'] as num?)?.toInt(),
+      selisih: (json['selisih'] as num?)?.toInt(),
+      catatan: json['catatan']?.toString(),
+      rekap: recap,
+    );
+  }
+
+  ShiftRecord toShiftRecord() => ShiftRecord(
+        id: id,
+        userId: user.id.toString(),
+        userName: user.nama,
+        lokasiId: lokasi.id.toString(),
+        lokasiName: lokasi.nama,
+        openedAt: dibukaAt,
+        openingCash: modalAwal,
+        closedAt: ditutupAt,
+        closedByName: userTutup?.nama,
+        expectedCash: uangSeharusnya,
+        actualCash: uangFisik,
+        difference: selisih,
+        note: catatan,
+        recap: rekap,
+      );
+}
+
+// ==================== PERMINTAAN BARANG KIOS ====================
+
+class PermintaanDto {
+  final int id;
+  final String noPermintaan;
+  final String? ref;
+  final String status; // diajukan | dikirim | ditolak | dibatalkan
+  final LokasiDto lokasi;
+  final LokasiDto? gudang;
+  final RefDto user;
+  final String? dibutuhkan;
+  final String? catatan;
+  final DateTime diajukanAt;
+  final String? alasan;
+  final String? noMutasi;
+  final List<WarehouseRequestItem> items;
+
+  const PermintaanDto({
+    required this.id,
+    required this.noPermintaan,
+    this.ref,
+    required this.status,
+    required this.lokasi,
+    this.gudang,
+    required this.user,
+    this.dibutuhkan,
+    this.catatan,
+    required this.diajukanAt,
+    this.alasan,
+    this.noMutasi,
+    required this.items,
+  });
+
+  factory PermintaanDto.fromJson(Map<String, dynamic> json) {
+    final detailList = (json['detail'] as List<dynamic>? ?? const []).map((d) {
+      final dm = Map<String, dynamic>.from(d as Map);
+      final barang = Map<String, dynamic>.from(dm['barang'] as Map);
+      final timbang = barang['timbang'] == true;
+      final satuan = (dm['satuan'] ?? 'kecil').toString();
+      final jumlah = (dm['jumlah'] as num?)?.toInt() ?? 0;
+      final dikirim = (dm['jumlah_dikirim'] as num?)?.toInt();
+      final displayQty = timbang ? jumlah / 1000.0 : jumlah.toDouble();
+      final displayDelivered =
+          dikirim == null ? null : (timbang ? dikirim / 1000.0 : dikirim.toDouble());
+      return WarehouseRequestItem(
+        productId: (barang['id'] as num).toInt().toString(),
+        productName: (barang['nama'] ?? '').toString(),
+        unit: timbang ? 'kg' : (dm['nama_satuan'] ?? 'pcs').toString(),
+        isWeighted: timbang,
+        qty: displayQty,
+        satuan: satuan,
+        deliveredQty: displayDelivered,
+        note: (dm['catatan'] ?? '').toString(),
+      );
+    }).toList();
+
+    final mutasi = json['mutasi'] is Map
+        ? Map<String, dynamic>.from(json['mutasi'] as Map)
+        : null;
+
+    return PermintaanDto(
+      id: (json['id'] as num).toInt(),
+      noPermintaan: (json['no_permintaan'] ?? '').toString(),
+      ref: json['ref']?.toString(),
+      status: (json['status'] ?? 'diajukan').toString(),
+      lokasi: LokasiDto.fromJson(
+        Map<String, dynamic>.from(json['lokasi'] as Map),
+      ),
+      gudang: json['gudang'] is Map
+          ? LokasiDto.fromJson(
+              Map<String, dynamic>.from(json['gudang'] as Map),
+            )
+          : null,
+      user: RefDto.fromJson(Map<String, dynamic>.from(json['user'] as Map)),
+      dibutuhkan: json['dibutuhkan']?.toString(),
+      catatan: json['catatan']?.toString(),
+      diajukanAt:
+          DateTime.tryParse((json['diajukan_at'] ?? '').toString())?.toLocal() ??
+              DateTime.now(),
+      alasan: json['alasan']?.toString(),
+      noMutasi: mutasi?['no_mutasi']?.toString(),
+      items: detailList,
+    );
+  }
+
+  WarehouseRequest toWarehouseRequest() {
+    final mappedStatus = switch (status) {
+      'dikirim' => RequestStatus.received,
+      'ditolak' => RequestStatus.rejected,
+      'dibatalkan' => RequestStatus.cancelled,
+      _ => RequestStatus.pending,
+    };
+    return WarehouseRequest(
+      id: noPermintaan,
+      serverId: id,
+      ref: ref,
+      createdAt: diajukanAt,
+      requestedBy: user.nama,
+      priority: RequestPriority.normal,
+      status: mappedStatus,
+      items: items,
+      note: catatan ?? '',
+      kiosId: lokasi.id.toString(),
+      kiosName: lokasi.nama,
+      warehouseId: gudang?.id.toString(),
+      warehouseName: gudang?.nama,
+      neededDate: dibutuhkan,
+      reason: alasan,
+      mutasiNo: noMutasi,
+      isPendingSync: false,
+    );
+  }
+}
+
+// ==================== STOK OPNAME ====================
+
+class OpnameBatchDto {
+  final int barangId;
+  final String barcode;
+  final String nama;
+  final String satuanKecil;
+  final bool timbang;
+  final String? tanggalKadaluarsa;
+  final bool sudahKadaluarsa;
+  final int jumlah;
+
+  const OpnameBatchDto({
+    required this.barangId,
+    required this.barcode,
+    required this.nama,
+    required this.satuanKecil,
+    required this.timbang,
+    this.tanggalKadaluarsa,
+    required this.sudahKadaluarsa,
+    required this.jumlah,
+  });
+
+  factory OpnameBatchDto.fromJson(Map<String, dynamic> json) {
+    final barang = Map<String, dynamic>.from(json['barang'] as Map);
+    return OpnameBatchDto(
+      barangId: (barang['id'] as num).toInt(),
+      barcode: (barang['barcode'] ?? '').toString(),
+      nama: (barang['nama'] ?? '').toString(),
+      satuanKecil: (barang['satuan_kecil'] ?? 'pcs').toString(),
+      timbang: barang['timbang'] == true,
+      tanggalKadaluarsa: json['tanggal_kadaluarsa']?.toString(),
+      sudahKadaluarsa: json['sudah_kadaluarsa'] == true,
+      jumlah: (json['jumlah'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  OpnameBatchItem toDomain() => OpnameBatchItem(
+        barangId: barangId,
+        barcode: barcode,
+        barangName: nama,
+        satuanKecil: satuanKecil,
+        isWeighted: timbang,
+        expiryDate: tanggalKadaluarsa,
+        isExpired: sudahKadaluarsa,
+        systemStock: jumlah,
+      );
+}
+
+class OpnameDto {
+  final int id;
+  final String noOpname;
+  final DateTime tanggal;
+  final LokasiDto lokasi;
+  final RefDto user;
+  final String? catatan;
+  final int nilaiSelisih;
+  final List<OpnameDetailRecord> detail;
+
+  const OpnameDto({
+    required this.id,
+    required this.noOpname,
+    required this.tanggal,
+    required this.lokasi,
+    required this.user,
+    this.catatan,
+    required this.nilaiSelisih,
+    required this.detail,
+  });
+
+  factory OpnameDto.fromJson(Map<String, dynamic> json) {
+    final details = (json['detail'] as List<dynamic>? ?? const []).map((d) {
+      final dm = Map<String, dynamic>.from(d as Map);
+      final barang = Map<String, dynamic>.from(dm['barang'] as Map);
+      return OpnameDetailRecord(
+        barangName: (barang['nama'] ?? '').toString(),
+        satuanKecil: (barang['satuan_kecil'] ?? 'pcs').toString(),
+        isWeighted: barang['timbang'] == true,
+        expiryDate: dm['tanggal_kadaluarsa']?.toString(),
+        systemStock: (dm['stok_sistem'] as num?)?.toInt() ?? 0,
+        physicalStock: (dm['stok_fisik'] as num?)?.toInt() ?? 0,
+        diff: (dm['selisih'] as num?)?.toInt() ?? 0,
+        reason: OpnameReason.fromApi(dm['alasan']?.toString()),
+        valueImpact: (dm['nilai'] as num?)?.toInt() ?? 0,
+      );
+    }).toList();
+
+    return OpnameDto(
+      id: (json['id'] as num).toInt(),
+      noOpname: (json['no_opname'] ?? '').toString(),
+      tanggal:
+          DateTime.tryParse((json['tanggal'] ?? '').toString())?.toLocal() ??
+              DateTime.now(),
+      lokasi: LokasiDto.fromJson(
+        Map<String, dynamic>.from(json['lokasi'] as Map),
+      ),
+      user: RefDto.fromJson(Map<String, dynamic>.from(json['user'] as Map)),
+      catatan: json['catatan']?.toString(),
+      nilaiSelisih: (json['nilai_selisih'] as num?)?.toInt() ?? 0,
+      detail: details,
+    );
+  }
+
+  OpnameRecord toDomain() => OpnameRecord(
+        id: id,
+        noOpname: noOpname,
+        date: tanggal,
+        lokasiName: lokasi.nama,
+        userName: user.nama,
+        note: catatan ?? '',
+        valueDiff: nilaiSelisih,
+        details: detail,
+      );
+}
+
+// ==================== BIAYA / PENGELUARAN LACI KASIR ====================
+
+class KategoriBiayaDto {
+  final int id;
+  final String nama;
+  final bool aktif;
+
+  const KategoriBiayaDto({
+    required this.id,
+    required this.nama,
+    required this.aktif,
+  });
+
+  factory KategoriBiayaDto.fromJson(Map<String, dynamic> json) =>
+      KategoriBiayaDto(
+        id: (json['id'] as num).toInt(),
+        nama: (json['nama'] ?? '').toString(),
+        aktif: json['aktif'] != false,
+      );
+
+  ExpenseCategory toDomain() => ExpenseCategory(
+        id: id.toString(),
+        name: nama,
+        active: aktif,
+      );
+}
+
+class BiayaDto {
+  final int id;
+  final String tanggal;
+  final RefDto kategori;
+  final LokasiDto? lokasi;
+  final int jumlah;
+  final String? keterangan;
+  final String metodeNama;
+  final bool dariLaci;
+  final RefDto user;
+  final DateTime dicatatAt;
+  final DateTime? dibatalkanAt;
+  final String? alasanBatal;
+  final bool bisaDibatalkan;
+
+  const BiayaDto({
+    required this.id,
+    required this.tanggal,
+    required this.kategori,
+    this.lokasi,
+    required this.jumlah,
+    this.keterangan,
+    required this.metodeNama,
+    required this.dariLaci,
+    required this.user,
+    required this.dicatatAt,
+    this.dibatalkanAt,
+    this.alasanBatal,
+    required this.bisaDibatalkan,
+  });
+
+  factory BiayaDto.fromJson(Map<String, dynamic> json) {
+    final metode = Map<String, dynamic>.from(json['metode'] as Map);
+    return BiayaDto(
+      id: (json['id'] as num).toInt(),
+      tanggal: (json['tanggal'] ?? '').toString(),
+      kategori: RefDto.fromJson(
+        Map<String, dynamic>.from(json['kategori'] as Map),
+      ),
+      lokasi: json['lokasi'] is Map
+          ? LokasiDto.fromJson(
+              Map<String, dynamic>.from(json['lokasi'] as Map),
+            )
+          : null,
+      jumlah: (json['jumlah'] as num?)?.toInt() ?? 0,
+      keterangan: json['keterangan']?.toString(),
+      metodeNama: (metode['nama'] ?? 'Tunai').toString(),
+      dariLaci: json['dari_laci'] == true,
+      user: RefDto.fromJson(Map<String, dynamic>.from(json['user'] as Map)),
+      dicatatAt:
+          DateTime.tryParse((json['dicatat_at'] ?? '').toString())?.toLocal() ??
+              DateTime.now(),
+      dibatalkanAt: json['dibatalkan_at'] != null
+          ? DateTime.tryParse(json['dibatalkan_at'].toString())?.toLocal()
+          : null,
+      alasanBatal: json['alasan_batal']?.toString(),
+      bisaDibatalkan: json['bisa_dibatalkan'] == true,
+    );
+  }
+
+  CashExpenseRecord toDomain() => CashExpenseRecord(
+        id: id,
+        date: tanggal,
+        categoryId: kategori.id.toString(),
+        categoryName: kategori.nama,
+        lokasiName: lokasi?.nama,
+        amount: jumlah,
+        description: keterangan ?? '',
+        paymentMethodName: metodeNama,
+        fromCashDrawer: dariLaci,
+        userName: user.nama,
+        recordedAt: dicatatAt,
+        isCancelled: dibatalkanAt != null,
+        cancelReason: alasanBatal,
+        canCancel: bisaDibatalkan,
+      );
 }

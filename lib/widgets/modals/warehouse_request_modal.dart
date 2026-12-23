@@ -31,10 +31,16 @@ class _WarehouseRequestModalState extends State<WarehouseRequestModal> {
   late final List<Product> _sortedProducts;
   late List<Product> _filteredProducts;
   RequestPriority _priority = RequestPriority.normal;
+  String? _selectedWarehouseId;
+  bool _submitting = false;
 
   @override
   void initState() {
     super.initState();
+    _selectedWarehouseId = widget.controller.selectedWarehouse?.id ??
+        (widget.controller.warehouseList.isNotEmpty
+            ? widget.controller.warehouseList.first.id
+            : null);
     if (widget.preselectedProduct != null) {
       final p = widget.preselectedProduct!;
       _selectedQty[p.id] = _recommendedQty(p);
@@ -118,8 +124,8 @@ class _WarehouseRequestModalState extends State<WarehouseRequestModal> {
     });
   }
 
-  void _submit() {
-    if (_selectedQty.isEmpty) return;
+  Future<void> _submit() async {
+    if (_submitting || _selectedQty.isEmpty) return;
     final items = <WarehouseRequestItem>[];
     for (final entry in _selectedQty.entries) {
       final p = widget.controller.findProduct(entry.key);
@@ -137,12 +143,14 @@ class _WarehouseRequestModalState extends State<WarehouseRequestModal> {
     }
     if (items.isEmpty) return;
 
-    widget.controller.createWarehouseRequest(
+    setState(() => _submitting = true);
+    await widget.controller.createWarehouseRequest(
       items: items,
       priority: _priority,
+      warehouseId: _selectedWarehouseId,
       note: _noteCtrl.text.trim(),
     );
-    Navigator.of(context).pop();
+    if (mounted) Navigator.of(context).pop();
   }
 
   @override
@@ -195,6 +203,56 @@ class _WarehouseRequestModalState extends State<WarehouseRequestModal> {
             ],
           ),
           const SizedBox(height: 12),
+
+          if (widget.controller.warehouseList.isNotEmpty) ...[
+            Row(
+              children: [
+                const Text(
+                  'Gudang Tujuan:',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: PosColors.textSecondary,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Container(
+                    height: 36,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    decoration: BoxDecoration(
+                      color: PosColors.surfaceSubtle,
+                      borderRadius: BorderRadius.circular(9),
+                      border: Border.all(color: PosColors.border),
+                    ),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<String>(
+                        value: _selectedWarehouseId,
+                        isExpanded: true,
+                        isDense: true,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: PosColors.text,
+                        ),
+                        items: widget.controller.warehouseList
+                            .map(
+                              (w) => DropdownMenuItem(
+                                value: w.id,
+                                child: Text(w.name),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: (v) =>
+                            setState(() => _selectedWarehouseId = v),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+          ],
 
           // Search box
           SizedBox(
@@ -420,9 +478,11 @@ class _WarehouseRequestModalState extends State<WarehouseRequestModal> {
           onTap: () => Navigator.of(context).pop(),
         ),
         PosPrimaryBtn(
-          label: 'Kirim Permintaan (${_selectedQty.length} item)',
+          label: _submitting
+              ? 'Mengirim...'
+              : 'Kirim Permintaan (${_selectedQty.length} item)',
           icon: Icons.send_rounded,
-          onTap: _selectedQty.isNotEmpty ? _submit : null,
+          onTap: (!_submitting && _selectedQty.isNotEmpty) ? _submit : null,
         ),
       ],
     );

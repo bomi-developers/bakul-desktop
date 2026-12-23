@@ -377,6 +377,53 @@ class _HistoryModalState extends State<HistoryModal> {
                                     ),
                                   ),
                                 ),
+                                if (t.isCancelled) ...[
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 7,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: PosColors.dangerSoft,
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(
+                                        color: PosColors.dangerBorder,
+                                      ),
+                                    ),
+                                    child: const Text(
+                                      'Dibatalkan',
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w700,
+                                        color: PosColors.danger,
+                                      ),
+                                    ),
+                                  ),
+                                ] else if (t.totalReturned > 0) ...[
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 7,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: PosColors.amberSoft,
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(
+                                        color: PosColors.amberBorder,
+                                      ),
+                                    ),
+                                    child: const Text(
+                                      'Ada Retur',
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w700,
+                                        color: PosColors.amber,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                                 if (t.isUnsynced) ...[
                                   const SizedBox(width: 6),
                                   Container(

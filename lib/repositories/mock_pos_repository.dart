@@ -18,8 +18,36 @@ class MockPosRepository implements PosRepository {
   final Map<String, List<Product>> _productsByKios = {};
   final List<TransactionRecord> _transactions =
       List<TransactionRecord>.from(createDemoTransactions());
+  final List<WarehouseLocation> _warehouses = const [
+    WarehouseLocation(
+      id: 'gudang-1',
+      name: 'Gudang Utama',
+      address: 'Jl. Distribusi Raya No. 1',
+    ),
+    WarehouseLocation(
+      id: 'gudang-2',
+      name: 'Gudang Utara',
+      address: 'Jl. Logistik Utara No. 9',
+    ),
+  ];
+  final List<ExpenseCategory> _expenseCategories = const [
+    ExpenseCategory(id: 'kat-1', name: 'Plastik & Kemasan'),
+    ExpenseCategory(id: 'kat-2', name: 'Es Batu & Pendingin'),
+    ExpenseCategory(id: 'kat-3', name: 'Transportasi / Parkir'),
+    ExpenseCategory(id: 'kat-4', name: 'Operasional Lainnya'),
+  ];
+  final List<CashExpenseRecord> _expenses = [];
+  final List<ShiftRecord> _shifts = [];
+  final List<OpnameRecord> _opnames = [];
+  final List<WarehouseRequest> _requests =
+      List<WarehouseRequest>.from(createDemoWarehouseRequests());
+  ShiftRecord? _activeShift;
   int _serverIdSeq = 500;
   int _invoiceSeq = 113;
+  int _shiftSeq = 1;
+  int _expenseSeq = 1;
+  int _opnameSeq = 1;
+  int _requestSeq = 4;
 
   /// Test hooks to simulate offline network or server rejections.
   bool simulateOffline = false;
@@ -160,9 +188,11 @@ class MockPosRepository implements PosRepository {
     final effectiveKios = activeKiosId ?? _kiosList.first.id;
     return MasterDataSnapshot(
       kiosList: List<KiosLocation>.from(_kiosList),
+      warehouseList: List<WarehouseLocation>.from(_warehouses),
       paymentMethods: List<PaymentMethodOption>.from(_methods),
       customers: List<Customer>.from(_customers),
       products: List<Product>.from(_ensureKiosProducts(effectiveKios)),
+      expenseCategories: List<ExpenseCategory>.from(_expenseCategories),
       fetchedAt: DateTime.now(),
     );
   }
@@ -222,6 +252,337 @@ class MockPosRepository implements PosRepository {
     if (idx != -1) {
       _customers[idx] = updated;
     }
+    return updated;
+  }
+
+  @override
+  Future<void> deleteCustomer(String id) async {
+    _checkOnline();
+    _customers.removeWhere((c) => c.id == id);
+  }
+
+  @override
+  Future<TransactionRecord> cancelSale(
+    int serverId, {
+    required String reason,
+    int? refundMethodId,
+    required List<PaymentMethodOption> knownMethods,
+  }) async {
+    _checkOnline();
+    final idx = _transactions.indexWhere((t) => t.serverId == serverId);
+    if (idx == -1) {
+      throw const ApiException(statusCode: 404, message: 'Transaksi tidak ditemukan.');
+    }
+    final updated = _transactions[idx].copyWith(
+      isCancelled: true,
+      cancelReason: reason,
+    );
+    _transactions[idx] = updated;
+    return updated;
+  }
+
+  @override
+  Future<TransactionRecord> returnSale(
+    int serverId, {
+    required String reason,
+    int? refundMethodId,
+    required List<Map<String, dynamic>> items,
+    required List<PaymentMethodOption> knownMethods,
+  }) async {
+    _checkOnline();
+    final idx = _transactions.indexWhere((t) => t.serverId == serverId);
+    if (idx == -1) {
+      throw const ApiException(statusCode: 404, message: 'Transaksi tidak ditemukan.');
+    }
+    final tx = _transactions[idx];
+    int addedReturnVal = 0;
+    final updatedItems = tx.items.map((ci) {
+      for (final r in items) {
+        if (r['id_penjualan_detail'] == ci.detailId) {
+          final qty = (r['jumlah'] as num).toInt();
+          addedReturnVal += ci.isWeighted
+              ? (ci.price * qty / 1000).round()
+              : ci.price * qty;
+          return ci.copyWith(returnedApiQty: ci.returnedApiQty + qty);
+        }
+      }
+      return ci;
+    }).toList();
+    final updated = tx.copyWith(
+      items: updatedItems,
+      totalReturned: tx.totalReturned + addedReturnVal,
+    );
+    _transactions[idx] = updated;
+    return updated;
+  }
+
+  @override
+  Future<ShiftRecord?> fetchActiveShift() async {
+    _checkOnline();
+    return _activeShift;
+  }
+
+  @override
+  Future<ShiftRecord> openShift({
+    int? lokasiId,
+    required int openingCash,
+  }) async {
+    _checkOnline();
+    final me = await fetchMe();
+    final kios = _kiosList.first;
+    final shift = ShiftRecord(
+      id: _shiftSeq++,
+      userId: me.id,
+      userName: me.name,
+      lokasiId: lokasiId?.toString() ?? kios.id,
+      lokasiName: kios.name,
+      openedAt: DateTime.now(),
+      openingCash: openingCash,
+    );
+    _activeShift = shift;
+    _shifts.insert(0, shift);
+    return shift;
+  }
+
+  @override
+  Future<ShiftRecord> closeShift(
+    int shiftId, {
+    required int actualCash,
+    String? note,
+  }) async {
+    _checkOnline();
+    final target = _activeShift ??
+        _shifts.firstWhere(
+          (s) => s.id == shiftId,
+          orElse: () => throw const ApiException(
+            statusCode: 404,
+            message: 'Shift tidak ditemukan.',
+          ),
+        );
+    final expected = target.openingCash;
+    final closed = ShiftRecord(
+      id: target.id,
+      userId: target.userId,
+      userName: target.userName,
+      lokasiId: target.lokasiId,
+      lokasiName: target.lokasiName,
+      openedAt: target.openedAt,
+      openingCash: target.openingCash,
+      closedAt: DateTime.now(),
+      closedByName: target.userName,
+      expectedCash: expected,
+      actualCash: actualCash,
+      difference: actualCash - expected,
+      note: note,
+      recap: ShiftRecap(
+        perMethod: const [],
+        transactionCount: 0,
+        cashIn: 0,
+        cashOut: 0,
+        cashExpenses: 0,
+        expectedCash: expected,
+      ),
+    );
+    if (_activeShift?.id == shiftId) _activeShift = null;
+    final idx = _shifts.indexWhere((s) => s.id == shiftId);
+    if (idx != -1) _shifts[idx] = closed;
+    return closed;
+  }
+
+  @override
+  Future<List<ShiftRecord>> fetchShiftHistory({int? lokasiId}) async {
+    _checkOnline();
+    return List<ShiftRecord>.from(_shifts);
+  }
+
+  @override
+  Future<ShiftRecord> fetchShiftDetail(int shiftId) async {
+    _checkOnline();
+    return _shifts.firstWhere(
+      (s) => s.id == shiftId,
+      orElse: () => throw const ApiException(
+        statusCode: 404,
+        message: 'Shift tidak ditemukan.',
+      ),
+    );
+  }
+
+  @override
+  Future<List<WarehouseRequest>> fetchWarehouseRequests({
+    int? lokasiId,
+    String? status,
+    String? updatedSince,
+  }) async {
+    _checkOnline();
+    return List<WarehouseRequest>.from(_requests);
+  }
+
+  @override
+  Future<WarehouseRequest> createWarehouseRequest(WarehouseRequest draft) async {
+    _checkOnline();
+    final created = draft.copyWith(
+      id: '#REQ-${(_requestSeq++).toString().padLeft(3, '0')}',
+      serverId: 100 + _requestSeq,
+      isPendingSync: false,
+    );
+    _requests.insert(0, created);
+    return created;
+  }
+
+  @override
+  Future<WarehouseRequest> cancelWarehouseRequest(
+    int serverId, {
+    String? reason,
+  }) async {
+    _checkOnline();
+    final idx = _requests.indexWhere((r) => r.serverId == serverId);
+    if (idx == -1) {
+      throw const ApiException(
+        statusCode: 404,
+        message: 'Permintaan tidak ditemukan.',
+      );
+    }
+    final cancelled = _requests[idx].copyWith(
+      status: RequestStatus.cancelled,
+      reason: reason,
+    );
+    _requests[idx] = cancelled;
+    return cancelled;
+  }
+
+  @override
+  Future<List<WarehouseLocation>> fetchWarehouses() async {
+    _checkOnline();
+    return List<WarehouseLocation>.from(_warehouses);
+  }
+
+  @override
+  Future<Map<String, double>> fetchWarehouseStockMap(String warehouseId) async {
+    _checkOnline();
+    final factor = warehouseId == 'gudang-2' ? 0.6 : 1.0;
+    return {
+      for (final p in kDefaultProducts)
+        p.id: double.parse((p.warehouseStock * factor).toStringAsFixed(2)),
+    };
+  }
+
+  @override
+  Future<List<OpnameBatchItem>> fetchOpnameBatches(int lokasiId) async {
+    _checkOnline();
+    final prods = _ensureKiosProducts(_kiosList.first.id);
+    return prods
+        .where((p) => p.stock > 0)
+        .map(
+          (p) => OpnameBatchItem(
+            barangId: int.tryParse(p.id) ?? p.id.hashCode.abs() % 10000,
+            barcode: p.barcode,
+            barangName: p.name,
+            satuanKecil: p.isWeighted ? 'gram' : p.unit,
+            isWeighted: p.isWeighted,
+            systemStock:
+                p.isWeighted ? (p.stock * 1000).round() : p.stock.round(),
+          ),
+        )
+        .toList();
+  }
+
+  @override
+  Future<List<OpnameRecord>> fetchOpnameHistory({int? lokasiId}) async {
+    _checkOnline();
+    return List<OpnameRecord>.from(_opnames);
+  }
+
+  @override
+  Future<OpnameRecord> submitOpname({
+    required int lokasiId,
+    String? note,
+    required List<Map<String, dynamic>> items,
+  }) async {
+    _checkOnline();
+    final record = OpnameRecord(
+      id: _opnameSeq++,
+      noOpname: 'OPN-2026-${_opnameSeq.toString().padLeft(4, '0')}',
+      date: DateTime.now(),
+      lokasiName: _kiosList.first.name,
+      userName: 'Admin',
+      note: note ?? '',
+      valueDiff: 0,
+    );
+    _opnames.insert(0, record);
+    return record;
+  }
+
+  @override
+  Future<List<ExpenseCategory>> fetchExpenseCategories() async {
+    _checkOnline();
+    return List<ExpenseCategory>.from(_expenseCategories);
+  }
+
+  @override
+  Future<List<CashExpenseRecord>> fetchCashExpenses({int? lokasiId}) async {
+    _checkOnline();
+    return List<CashExpenseRecord>.from(_expenses);
+  }
+
+  @override
+  Future<CashExpenseRecord> createCashExpense({
+    required String date,
+    required int categoryId,
+    int? lokasiId,
+    required int amount,
+    String? description,
+    required int paymentMethodId,
+  }) async {
+    _checkOnline();
+    final cat = _expenseCategories.firstWhere(
+      (c) => c.id == categoryId.toString(),
+      orElse: () => _expenseCategories.first,
+    );
+    final rec = CashExpenseRecord(
+      id: _expenseSeq++,
+      date: date,
+      categoryId: cat.id,
+      categoryName: cat.name,
+      lokasiName: _kiosList.first.name,
+      amount: amount,
+      description: description ?? '',
+      paymentMethodName: 'Tunai',
+      fromCashDrawer: true,
+      userName: 'Kasir',
+      recordedAt: DateTime.now(),
+    );
+    _expenses.insert(0, rec);
+    return rec;
+  }
+
+  @override
+  Future<CashExpenseRecord> cancelCashExpense(
+    int id, {
+    required String reason,
+  }) async {
+    _checkOnline();
+    final idx = _expenses.indexWhere((e) => e.id == id);
+    if (idx == -1) {
+      throw const ApiException(statusCode: 404, message: 'Biaya tidak ditemukan.');
+    }
+    final old = _expenses[idx];
+    final updated = CashExpenseRecord(
+      id: old.id,
+      date: old.date,
+      categoryId: old.categoryId,
+      categoryName: old.categoryName,
+      lokasiName: old.lokasiName,
+      amount: old.amount,
+      description: old.description,
+      paymentMethodName: old.paymentMethodName,
+      fromCashDrawer: old.fromCashDrawer,
+      userName: old.userName,
+      recordedAt: old.recordedAt,
+      isCancelled: true,
+      cancelReason: reason,
+      canCancel: false,
+    );
+    _expenses[idx] = updated;
     return updated;
   }
 
