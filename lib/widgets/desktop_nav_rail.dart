@@ -12,6 +12,7 @@ class DesktopNavRail extends StatelessWidget {
   final String shortcutsKeyLabel;
   final ValueChanged<AppPage> onSelectPage;
   final VoidCallback onOpenScanner;
+  final VoidCallback? onOpenPrinterSettings;
   final VoidCallback onOpenShortcuts;
   final VoidCallback onOpenAccount;
 
@@ -25,6 +26,7 @@ class DesktopNavRail extends StatelessWidget {
     required this.shortcutsKeyLabel,
     required this.onSelectPage,
     required this.onOpenScanner,
+    this.onOpenPrinterSettings,
     required this.onOpenShortcuts,
     required this.onOpenAccount,
   });
@@ -123,6 +125,18 @@ class DesktopNavRail extends StatelessWidget {
             resetHoverOnTap: true,
             onTap: onOpenScanner,
           ),
+          if (onOpenPrinterSettings != null) ...[
+            const SizedBox(height: 5),
+            _IconNavButton(
+              key: const ValueKey('nav_printer'),
+              icon: Icons.print_outlined,
+              activeIcon: Icons.print_rounded,
+              tooltip: 'Pengaturan Printer (macOS & Windows)',
+              active: false,
+              resetHoverOnTap: true,
+              onTap: onOpenPrinterSettings!,
+            ),
+          ],
 
           const Spacer(),
 

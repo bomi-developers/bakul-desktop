@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import '../models/pos_models.dart';
 import '../state/pos_controller.dart';
@@ -27,16 +28,73 @@ class _LoginScreenState extends State<LoginScreen> {
   String? _errorMsg;
   bool _blockedByRole = false;
 
+  // Per-email 429 Retry-After lockout timestamps (matches backend commit 9f0e9c7)
+  final Map<String, DateTime> _lockedUntilByEmail = {};
+  Timer? _countdownTimer;
+
+  String get _currentEmailKey => _userCtrl.text.trim().toLowerCase();
+
+  int get _remainingLockSeconds {
+    final until = _lockedUntilByEmail[_currentEmailKey];
+    if (until == null) return 0;
+    final diff = until.difference(DateTime.now()).inMilliseconds;
+    if (diff <= 0) return 0;
+    return (diff / 1000).ceil();
+  }
+
+  String get _formattedLockRemaining {
+    final sec = _remainingLockSeconds;
+    final m = sec ~/ 60;
+    final s = (sec % 60).toString().padLeft(2, '0');
+    return '$m:$s';
+  }
+
+  void _startLockCountdown(int seconds) {
+    final key = _currentEmailKey;
+    if (key.isEmpty) return;
+    _lockedUntilByEmail[key] =
+        DateTime.now().add(Duration(seconds: seconds.clamp(1, 3600)));
+    _countdownTimer?.cancel();
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) {
+        _countdownTimer?.cancel();
+        return;
+      }
+      final now = DateTime.now();
+      _lockedUntilByEmail.removeWhere((_, until) => !until.isAfter(now));
+      if (_lockedUntilByEmail.isEmpty) {
+        _countdownTimer?.cancel();
+        _countdownTimer = null;
+      }
+      setState(() {
+        if (_remainingLockSeconds == 0 &&
+            _errorMsg != null &&
+            _errorMsg!.contains('Terlalu banyak')) {
+          _errorMsg = null;
+        }
+      });
+    });
+  }
+
   @override
   void initState() {
     super.initState();
+    _userCtrl.addListener(_onEmailChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _userFocus.requestFocus();
     });
   }
 
+  void _onEmailChanged() {
+    if (_lockedUntilByEmail.isNotEmpty && mounted) {
+      setState(() {});
+    }
+  }
+
   @override
   void dispose() {
+    _countdownTimer?.cancel();
+    _userCtrl.removeListener(_onEmailChanged);
     _userCtrl.dispose();
     _passCtrl.dispose();
     _userFocus.dispose();
@@ -77,7 +135,7 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _submitLogin() async {
-    if (_submitting) return;
+    if (_submitting || _remainingLockSeconds > 0) return;
     if (widget.controller.isDemoMode &&
         widget.controller.connectionStatus == ConnectionStatus.offline) {
       setState(() {
@@ -101,6 +159,9 @@ class _LoginScreenState extends State<LoginScreen> {
 
     if (!mounted) return;
     if (!result.success) {
+      if (result.retryAfterSeconds != null && result.retryAfterSeconds! > 0) {
+        _startLockCountdown(result.retryAfterSeconds!);
+      }
       setState(() {
         _submitting = false;
         _errorMsg = result.errorMessage;
@@ -474,8 +535,53 @@ class _LoginScreenState extends State<LoginScreen> {
                                               ),
                                             ],
 
-                                            // Error / Role-Guard Alert Banner
-                                            if (_errorMsg != null) ...[
+                                            // 429 Rate-limit Countdown Banner OR Error / Role-Guard Alert Banner
+                                            if (_remainingLockSeconds > 0) ...[
+                                              Container(
+                                                key: const ValueKey(
+                                                  'banner_login_rate_limit',
+                                                ),
+                                                padding:
+                                                    const EdgeInsets.all(12),
+                                                margin: const EdgeInsets.only(
+                                                  bottom: 16,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: PosColors.dangerSoft,
+                                                  borderRadius:
+                                                      BorderRadius.circular(11),
+                                                  border: Border.all(
+                                                    color:
+                                                        PosColors.dangerBorder,
+                                                  ),
+                                                ),
+                                                child: Row(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                    const Icon(
+                                                      Icons.timer_outlined,
+                                                      size: 18,
+                                                      color: PosColors.danger,
+                                                    ),
+                                                    const SizedBox(width: 9),
+                                                    Expanded(
+                                                      child: Text(
+                                                        'Terlalu banyak percobaan masuk. Coba lagi dalam $_formattedLockRemaining.',
+                                                        style: const TextStyle(
+                                                          fontSize: 12.5,
+                                                          fontWeight:
+                                                              FontWeight.w700,
+                                                          height: 1.4,
+                                                          color:
+                                                              PosColors.danger,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            ] else if (_errorMsg != null) ...[
                                               Container(
                                                 padding:
                                                     const EdgeInsets.all(12),
@@ -689,7 +795,9 @@ class _LoginScreenState extends State<LoginScreen> {
                                                 key: const ValueKey(
                                                   'btn_login_submit',
                                                 ),
-                                                onTap: _submitting
+                                                onTap: (_submitting ||
+                                                        _remainingLockSeconds >
+                                                            0)
                                                     ? null
                                                     : _submitLogin,
                                                 child: AnimatedContainer(
@@ -702,37 +810,52 @@ class _LoginScreenState extends State<LoginScreen> {
                                                       begin: Alignment.topLeft,
                                                       end:
                                                           Alignment.bottomRight,
-                                                      colors: _loginBtnHovered
-                                                          ? const [
+                                                      colors: _remainingLockSeconds >
+                                                              0
+                                                          ? [
                                                               PosColors
-                                                                  .primaryHover,
+                                                                  .textMuted,
                                                               PosColors
-                                                                  .primaryDark,
+                                                                  .textMuted,
                                                             ]
-                                                          : const [
-                                                              PosColors.primary,
-                                                              PosColors
-                                                                  .primaryDark,
-                                                            ],
+                                                          : (_loginBtnHovered
+                                                              ? const [
+                                                                  PosColors
+                                                                      .primaryHover,
+                                                                  PosColors
+                                                                      .primaryDark,
+                                                                ]
+                                                              : const [
+                                                                  PosColors
+                                                                      .primary,
+                                                                  PosColors
+                                                                      .primaryDark,
+                                                                ]),
                                                     ),
                                                     borderRadius:
                                                         BorderRadius.circular(
                                                       12,
                                                     ),
-                                                    boxShadow: [
-                                                      BoxShadow(
-                                                        color: PosColors.primary
-                                                            .withValues(
-                                                          alpha:
-                                                              _loginBtnHovered
-                                                                  ? 0.32
-                                                                  : 0.22,
-                                                        ),
-                                                        blurRadius: 16,
-                                                        offset:
-                                                            const Offset(0, 6),
-                                                      ),
-                                                    ],
+                                                    boxShadow: _remainingLockSeconds >
+                                                            0
+                                                        ? const []
+                                                        : [
+                                                            BoxShadow(
+                                                              color: PosColors
+                                                                  .primary
+                                                                  .withValues(
+                                                                alpha: _loginBtnHovered
+                                                                    ? 0.32
+                                                                    : 0.22,
+                                                              ),
+                                                              blurRadius: 16,
+                                                              offset:
+                                                                  const Offset(
+                                                                0,
+                                                                6,
+                                                              ),
+                                                            ),
+                                                          ],
                                                   ),
                                                   child: Row(
                                                     mainAxisAlignment:
@@ -764,27 +887,58 @@ class _LoginScreenState extends State<LoginScreen> {
                                                               ),
                                                             ),
                                                           ]
-                                                        : const [
-                                                            Icon(
-                                                              Icons
-                                                                  .login_rounded,
-                                                              size: 18,
-                                                              color:
-                                                                  Colors.white,
-                                                            ),
-                                                            SizedBox(width: 8),
-                                                            Text(
-                                                              'Masuk Kasir',
-                                                              style: TextStyle(
-                                                                fontSize: 14.5,
-                                                                fontWeight:
-                                                                    FontWeight
-                                                                        .w700,
-                                                                color: Colors
-                                                                    .white,
-                                                              ),
-                                                            ),
-                                                          ],
+                                                        : (_remainingLockSeconds >
+                                                                0
+                                                            ? [
+                                                                const Icon(
+                                                                  Icons
+                                                                      .timer_outlined,
+                                                                  size: 18,
+                                                                  color: Colors
+                                                                      .white,
+                                                                ),
+                                                                const SizedBox(
+                                                                  width: 8,
+                                                                ),
+                                                                Text(
+                                                                  'Tunggu $_formattedLockRemaining',
+                                                                  style: PosTheme
+                                                                      .numStyle(
+                                                                    fontSize:
+                                                                        14.5,
+                                                                    fontWeight:
+                                                                        FontWeight
+                                                                            .w700,
+                                                                    color: Colors
+                                                                        .white,
+                                                                  ),
+                                                                ),
+                                                              ]
+                                                            : const [
+                                                                Icon(
+                                                                  Icons
+                                                                      .login_rounded,
+                                                                  size: 18,
+                                                                  color: Colors
+                                                                      .white,
+                                                                ),
+                                                                SizedBox(
+                                                                  width: 8,
+                                                                ),
+                                                                Text(
+                                                                  'Masuk Kasir',
+                                                                  style:
+                                                                      TextStyle(
+                                                                    fontSize:
+                                                                        14.5,
+                                                                    fontWeight:
+                                                                        FontWeight
+                                                                            .w700,
+                                                                    color: Colors
+                                                                        .white,
+                                                                  ),
+                                                                ),
+                                                              ]),
                                                   ),
                                                 ),
                                               ),

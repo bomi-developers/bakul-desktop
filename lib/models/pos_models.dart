@@ -46,6 +46,7 @@ class EmployeeUser {
   final String? roleLocationType; // 'kios' | 'gudang' | null
   final String? boundLocationId;
   final String? boundLocationName;
+  final String? boundLocationType; // 'kios' | 'gudang' | null (from user.lokasi.tipe)
   final List<String> permissions;
 
   const EmployeeUser({
@@ -60,6 +61,7 @@ class EmployeeUser {
     this.roleLocationType,
     this.boundLocationId,
     this.boundLocationName,
+    this.boundLocationType,
     this.permissions = const [],
   });
 
@@ -71,10 +73,28 @@ class EmployeeUser {
           ? permissions.contains('penjualan.ritel')
           : role.canAccessPos;
 
+  /// True when this user's role is tied to a specific location type (`kios` or `gudang`).
   bool get isBoundToLocation =>
-      roleLocationType != null && roleLocationType!.isNotEmpty;
+      (roleLocationType != null && roleLocationType!.isNotEmpty) ||
+      (boundLocationId != null && boundLocationId!.isNotEmpty);
 
-  bool get requiresOpenShift => roleLocationType == 'kios';
+  /// True when this user is bound to a Kios (`role.tipe_lokasi == 'kios'` or `lokasi.tipe == 'kios'`).
+  bool get isBoundToKios =>
+      roleLocationType == 'kios' ||
+      (roleLocationType == null && boundLocationType == 'kios');
+
+  /// True when this user is bound to a Gudang (`role.tipe_lokasi == 'gudang'` or `lokasi.tipe == 'gudang'`).
+  bool get isBoundToGudang =>
+      roleLocationType == 'gudang' ||
+      (roleLocationType == null && boundLocationType == 'gudang');
+
+  /// True when the role requires a location, but admin has not assigned `id_lokasi` yet.
+  bool get isUnassignedLocation =>
+      roleLocationType != null &&
+      roleLocationType!.isNotEmpty &&
+      (boundLocationId == null || boundLocationId!.isEmpty);
+
+  bool get requiresOpenShift => isBoundToKios && !isUnassignedLocation;
 
   bool get isSuperAdmin {
     final rn = (roleName ?? '').trim().toLowerCase();
@@ -92,6 +112,7 @@ class EmployeeUser {
     String? roleLocationType,
     String? boundLocationId,
     String? boundLocationName,
+    String? boundLocationType,
     List<String>? permissions,
   }) {
     return EmployeeUser(
@@ -106,6 +127,7 @@ class EmployeeUser {
       roleLocationType: roleLocationType ?? this.roleLocationType,
       boundLocationId: boundLocationId ?? this.boundLocationId,
       boundLocationName: boundLocationName ?? this.boundLocationName,
+      boundLocationType: boundLocationType ?? this.boundLocationType,
       permissions: permissions ?? this.permissions,
     );
   }
@@ -121,6 +143,7 @@ class EmployeeUser {
         'roleLocationType': roleLocationType,
         'boundLocationId': boundLocationId,
         'boundLocationName': boundLocationName,
+        'boundLocationType': boundLocationType,
         'permissions': permissions,
       };
 
@@ -142,6 +165,7 @@ class EmployeeUser {
       roleLocationType: json['roleLocationType']?.toString(),
       boundLocationId: json['boundLocationId']?.toString(),
       boundLocationName: json['boundLocationName']?.toString(),
+      boundLocationType: json['boundLocationType']?.toString(),
       permissions: (json['permissions'] as List<dynamic>? ?? const [])
           .map((e) => e.toString())
           .toList(),
@@ -1565,4 +1589,209 @@ class CashExpenseRecord {
     this.cancelReason,
     this.canCancel = true,
   });
+}
+
+// ==================== PRINTER SETTINGS (macOS & Windows) ====================
+
+enum PrinterConnectionMode {
+  systemDriver('Printer Sistem (USB / Driver OS)'),
+  networkEscPos('Printer Thermal LAN / IP (ESC/POS)');
+
+  final String label;
+  const PrinterConnectionMode(this.label);
+}
+
+enum ReceiptPaperSize {
+  mm58('58 mm', 'Thermal 58mm (32 karakter)', 58, 32),
+  mm80('80 mm', 'Thermal 80mm (48 karakter)', 80, 48),
+  a4('A4', 'Kertas A4 / Struk Besar', 210, 64);
+
+  final String shortLabel;
+  final String description;
+  final double widthMm;
+  final int charsPerLine;
+
+  const ReceiptPaperSize(
+    this.shortLabel,
+    this.description,
+    this.widthMm,
+    this.charsPerLine,
+  );
+}
+
+class SystemPrinterInfo {
+  final String url;
+  final String name;
+  final String? model;
+  final String? location;
+  final bool isDefault;
+  final bool isAvailable;
+
+  const SystemPrinterInfo({
+    required this.url,
+    required this.name,
+    this.model,
+    this.location,
+    this.isDefault = false,
+    this.isAvailable = true,
+  });
+}
+
+class PrinterSettings {
+  final PrinterConnectionMode connectionMode;
+  final String? receiptPrinterUrl;
+  final String? receiptPrinterName;
+  final String? reportPrinterUrl;
+  final String? reportPrinterName;
+  final String networkHost;
+  final int networkPort;
+  final ReceiptPaperSize paperSize;
+  final bool directPrint;
+  final bool autoPrintOnCheckout;
+  final bool openCashDrawer;
+  final bool autoCutPaper;
+  final int copies;
+  final String headerSubtitle;
+  final String footerLine1;
+  final String footerLine2;
+
+  const PrinterSettings({
+    this.connectionMode = PrinterConnectionMode.systemDriver,
+    this.receiptPrinterUrl,
+    this.receiptPrinterName,
+    this.reportPrinterUrl,
+    this.reportPrinterName,
+    this.networkHost = '',
+    this.networkPort = 9100,
+    this.paperSize = ReceiptPaperSize.mm80,
+    this.directPrint = true,
+    this.autoPrintOnCheckout = false,
+    this.openCashDrawer = false,
+    this.autoCutPaper = true,
+    this.copies = 1,
+    this.headerSubtitle = 'Retail Sembako & Sayur Segar',
+    this.footerLine1 = 'Terima kasih sudah berbelanja!',
+    this.footerLine2 = 'Sayur segar setiap hari',
+  });
+
+  bool get hasReceiptPrinterConfigured {
+    if (connectionMode == PrinterConnectionMode.networkEscPos) {
+      return networkHost.trim().isNotEmpty && networkPort > 0;
+    }
+    return receiptPrinterUrl != null && receiptPrinterUrl!.trim().isNotEmpty;
+  }
+
+  String get activeReceiptPrinterLabel {
+    if (connectionMode == PrinterConnectionMode.networkEscPos) {
+      if (networkHost.trim().isEmpty) return 'LAN ESC/POS (Belum diatur)';
+      return 'LAN ${networkHost.trim()}:$networkPort';
+    }
+    if (receiptPrinterName != null && receiptPrinterName!.trim().isNotEmpty) {
+      return receiptPrinterName!.trim();
+    }
+    return 'Dialog Cetak OS';
+  }
+
+  PrinterSettings copyWith({
+    PrinterConnectionMode? connectionMode,
+    String? receiptPrinterUrl,
+    bool clearReceiptPrinter = false,
+    String? receiptPrinterName,
+    String? reportPrinterUrl,
+    bool clearReportPrinter = false,
+    String? reportPrinterName,
+    String? networkHost,
+    int? networkPort,
+    ReceiptPaperSize? paperSize,
+    bool? directPrint,
+    bool? autoPrintOnCheckout,
+    bool? openCashDrawer,
+    bool? autoCutPaper,
+    int? copies,
+    String? headerSubtitle,
+    String? footerLine1,
+    String? footerLine2,
+  }) {
+    return PrinterSettings(
+      connectionMode: connectionMode ?? this.connectionMode,
+      receiptPrinterUrl: clearReceiptPrinter
+          ? null
+          : (receiptPrinterUrl ?? this.receiptPrinterUrl),
+      receiptPrinterName: clearReceiptPrinter
+          ? null
+          : (receiptPrinterName ?? this.receiptPrinterName),
+      reportPrinterUrl: clearReportPrinter
+          ? null
+          : (reportPrinterUrl ?? this.reportPrinterUrl),
+      reportPrinterName: clearReportPrinter
+          ? null
+          : (reportPrinterName ?? this.reportPrinterName),
+      networkHost: networkHost ?? this.networkHost,
+      networkPort: networkPort ?? this.networkPort,
+      paperSize: paperSize ?? this.paperSize,
+      directPrint: directPrint ?? this.directPrint,
+      autoPrintOnCheckout: autoPrintOnCheckout ?? this.autoPrintOnCheckout,
+      openCashDrawer: openCashDrawer ?? this.openCashDrawer,
+      autoCutPaper: autoCutPaper ?? this.autoCutPaper,
+      copies: (copies ?? this.copies).clamp(1, 3),
+      headerSubtitle: headerSubtitle ?? this.headerSubtitle,
+      footerLine1: footerLine1 ?? this.footerLine1,
+      footerLine2: footerLine2 ?? this.footerLine2,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'connectionMode': connectionMode.name,
+        'receiptPrinterUrl': receiptPrinterUrl,
+        'receiptPrinterName': receiptPrinterName,
+        'reportPrinterUrl': reportPrinterUrl,
+        'reportPrinterName': reportPrinterName,
+        'networkHost': networkHost,
+        'networkPort': networkPort,
+        'paperSize': paperSize.name,
+        'directPrint': directPrint,
+        'autoPrintOnCheckout': autoPrintOnCheckout,
+        'openCashDrawer': openCashDrawer,
+        'autoCutPaper': autoCutPaper,
+        'copies': copies,
+        'headerSubtitle': headerSubtitle,
+        'footerLine1': footerLine1,
+        'footerLine2': footerLine2,
+      };
+
+  factory PrinterSettings.fromJson(Map<String, dynamic> json) {
+    final modeStr = (json['connectionMode'] ?? 'systemDriver').toString();
+    final mode = PrinterConnectionMode.values.firstWhere(
+      (m) => m.name == modeStr,
+      orElse: () => PrinterConnectionMode.systemDriver,
+    );
+    final paperStr = (json['paperSize'] ?? 'mm80').toString();
+    final paper = ReceiptPaperSize.values.firstWhere(
+      (p) => p.name == paperStr,
+      orElse: () => ReceiptPaperSize.mm80,
+    );
+    final rawPort = (json['networkPort'] as num?)?.toInt() ?? 9100;
+    final rawCopies = (json['copies'] as num?)?.toInt() ?? 1;
+    return PrinterSettings(
+      connectionMode: mode,
+      receiptPrinterUrl: json['receiptPrinterUrl']?.toString(),
+      receiptPrinterName: json['receiptPrinterName']?.toString(),
+      reportPrinterUrl: json['reportPrinterUrl']?.toString(),
+      reportPrinterName: json['reportPrinterName']?.toString(),
+      networkHost: (json['networkHost'] ?? '').toString(),
+      networkPort: rawPort.clamp(1, 65535),
+      paperSize: paper,
+      directPrint: json['directPrint'] != false,
+      autoPrintOnCheckout: json['autoPrintOnCheckout'] == true,
+      openCashDrawer: json['openCashDrawer'] == true,
+      autoCutPaper: json['autoCutPaper'] != false,
+      copies: rawCopies.clamp(1, 3),
+      headerSubtitle: (json['headerSubtitle'] ?? 'Retail Sembako & Sayur Segar')
+          .toString(),
+      footerLine1:
+          (json['footerLine1'] ?? 'Terima kasih sudah berbelanja!').toString(),
+      footerLine2:
+          (json['footerLine2'] ?? 'Sayur segar setiap hari').toString(),
+    );
+  }
 }

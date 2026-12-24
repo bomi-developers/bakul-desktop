@@ -4,6 +4,7 @@ import '../../models/pos_models.dart';
 import '../../state/pos_controller.dart';
 import '../../theme/pos_theme.dart';
 import '../../utils/formatters.dart';
+import 'desktop_date_time_picker.dart';
 import 'modal_shell.dart';
 
 class HistoryModal extends StatefulWidget {
@@ -48,11 +49,12 @@ class _HistoryModalState extends State<HistoryModal> {
 
   Future<void> _pickDate() async {
     final now = DateTime.now();
-    final picked = await showDatePicker(
+    final picked = await showDesktopDatePicker(
       context: context,
       initialDate: _selectedDate ?? now,
       firstDate: now.subtract(const Duration(days: 365)),
       lastDate: now,
+      title: 'Filter Tanggal Transaksi',
     );
     if (picked != null && mounted) {
       setState(() {

@@ -198,7 +198,8 @@ class _WarehouseStockPageState extends State<WarehouseStockPage> {
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                if (widget.controller.warehouseList.isNotEmpty) ...[
+                                if (widget.controller.accessibleWarehouseList
+                                    .isNotEmpty) ...[
                                   Container(
                                     height: 36,
                                     padding: const EdgeInsets.symmetric(
@@ -211,34 +212,59 @@ class _WarehouseStockPageState extends State<WarehouseStockPage> {
                                         color: PosColors.borderStrong,
                                       ),
                                     ),
-                                    child: DropdownButtonHideUnderline(
-                                      child: DropdownButton<String>(
-                                        value: widget.controller
-                                                .selectedWarehouse?.id ??
-                                            widget
-                                                .controller.warehouseList.first.id,
-                                        isDense: true,
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w700,
-                                          color: PosColors.text,
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        if (!widget
+                                            .controller.canSwitchWarehouse) ...[
+                                          const Icon(
+                                            Icons.lock_outline_rounded,
+                                            size: 13,
+                                            color: PosColors.primary,
+                                          ),
+                                          const SizedBox(width: 5),
+                                        ],
+                                        DropdownButtonHideUnderline(
+                                          child: DropdownButton<String>(
+                                            value: widget.controller
+                                                    .selectedWarehouse?.id ??
+                                                widget.controller
+                                                    .accessibleWarehouseList
+                                                    .first
+                                                    .id,
+                                            isDense: true,
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w700,
+                                              color: PosColors.text,
+                                            ),
+                                            items: widget.controller
+                                                .accessibleWarehouseList
+                                                .map(
+                                                  (w) => DropdownMenuItem(
+                                                    value: w.id,
+                                                    child: Text(w.name),
+                                                  ),
+                                                )
+                                                .toList(),
+                                            onChanged: widget
+                                                    .controller
+                                                    .canSwitchWarehouse
+                                                ? (id) {
+                                                    if (id == null) return;
+                                                    final wh = widget
+                                                        .controller
+                                                        .accessibleWarehouseList
+                                                        .firstWhere(
+                                                          (w) => w.id == id,
+                                                        );
+                                                    widget.controller
+                                                        .selectWarehouse(wh);
+                                                  }
+                                                : null,
+                                          ),
                                         ),
-                                        items: widget.controller.warehouseList
-                                            .map(
-                                              (w) => DropdownMenuItem(
-                                                value: w.id,
-                                                child: Text(w.name),
-                                              ),
-                                            )
-                                            .toList(),
-                                        onChanged: (id) {
-                                          if (id == null) return;
-                                          final wh = widget
-                                              .controller.warehouseList
-                                              .firstWhere((w) => w.id == id);
-                                          widget.controller.selectWarehouse(wh);
-                                        },
-                                      ),
+                                      ],
                                     ),
                                   ),
                                   const SizedBox(width: 8),

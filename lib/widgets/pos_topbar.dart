@@ -162,12 +162,14 @@ class _PosTopBarState extends State<PosTopBar>
                       const SizedBox(width: 12),
                     ],
 
-                    // Kios Picker Pill (locked if user is bound to 1 kios)
+                    // Kios/Location Picker Pill (locked if user is bound to 1 kios/gudang)
                     Flexible(
                       child: Tooltip(
-                        message: ctrl.canSwitchKios
-                            ? 'Klik untuk mengganti Kios Aktif'
-                            : 'Kios terkunci sesuai penempatan akun',
+                        message: ctrl.isUnassignedLocation
+                            ? ctrl.unassignedLocationMessage
+                            : (ctrl.canSwitchKios
+                                ? 'Klik untuk mengganti Kios Aktif'
+                                : '${ctrl.isBoundToGudang ? 'Gudang' : 'Kios'} terkunci sesuai penempatan akun'),
                         child: MouseRegion(
                           cursor: ctrl.canSwitchKios
                               ? SystemMouseCursors.click
@@ -182,29 +184,43 @@ class _PosTopBarState extends State<PosTopBar>
                               height: 34,
                               padding: const EdgeInsets.fromLTRB(9, 0, 8, 0),
                               decoration: BoxDecoration(
-                                color: PosColors.primarySoft,
+                                color: ctrl.isUnassignedLocation
+                                    ? PosColors.amberSoft
+                                    : PosColors.primarySoft,
                                 borderRadius: BorderRadius.circular(999),
                                 border: Border.all(
-                                  color: PosColors.primaryBorder,
+                                  color: ctrl.isUnassignedLocation
+                                      ? PosColors.amberBorder
+                                      : PosColors.primaryBorder,
                                 ),
                               ),
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  const Icon(
-                                    Icons.storefront_rounded,
+                                  Icon(
+                                    ctrl.isUnassignedLocation
+                                        ? Icons.location_off_outlined
+                                        : (ctrl.isBoundToGudang
+                                            ? Icons.warehouse_outlined
+                                            : Icons.storefront_rounded),
                                     size: 15,
-                                    color: PosColors.primary,
+                                    color: ctrl.isUnassignedLocation
+                                        ? PosColors.amber
+                                        : PosColors.primary,
                                   ),
                                   const SizedBox(width: 6),
                                   Flexible(
                                     child: Text(
-                                      kios?.name ?? 'Pilih Kios',
+                                      ctrl.isUnassignedLocation
+                                          ? 'Belum Ditempatkan'
+                                          : (kios?.name ?? 'Pilih Kios'),
                                       overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                         fontSize: 12,
                                         fontWeight: FontWeight.w800,
-                                        color: PosColors.primaryDark,
+                                        color: ctrl.isUnassignedLocation
+                                            ? PosColors.amber
+                                            : PosColors.primaryDark,
                                       ),
                                     ),
                                   ),
@@ -214,7 +230,9 @@ class _PosTopBarState extends State<PosTopBar>
                                         ? Icons.keyboard_arrow_down_rounded
                                         : Icons.lock_outline_rounded,
                                     size: ctrl.canSwitchKios ? 16 : 13,
-                                    color: PosColors.primary,
+                                    color: ctrl.isUnassignedLocation
+                                        ? PosColors.amber
+                                        : PosColors.primary,
                                   ),
                                 ],
                               ),

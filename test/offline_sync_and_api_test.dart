@@ -3,11 +3,13 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:bakul_desktop/models/api_dtos.dart';
 import 'package:bakul_desktop/models/pos_models.dart';
+import 'package:bakul_desktop/repositories/api_pos_repository.dart';
 import 'package:bakul_desktop/repositories/mock_pos_repository.dart';
 import 'package:bakul_desktop/services/api_client.dart';
 import 'package:bakul_desktop/services/api_exception.dart';
 import 'package:bakul_desktop/services/daily_report_exporter.dart';
 import 'package:bakul_desktop/services/local_storage.dart';
+import 'package:bakul_desktop/services/printer_service.dart';
 import 'package:bakul_desktop/state/pos_controller.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -782,6 +784,471 @@ void main() {
       expect(pdfBytes.length, greaterThan(500));
       // PDF starts with '%PDF-'
       expect(utf8.decode(pdfBytes.take(5).toList()), '%PDF-');
+    });
+  });
+
+  group('Location-Bound User RBAC (Kios ID & Gudang ID) & Login 429 Retry-After', () {
+    test('Bound Kasir auto-locks activeKios on login, blocks switching, and updates on refreshUserProfile', () async {
+      final dio = Dio();
+      Map<String, dynamic> currentLokasi = {
+        'id': 3,
+        'nama': 'Kios Pasar',
+        'tipe': 'kios',
+      };
+
+      dio.httpClientAdapter = _FakeHttpAdapter((options) async {
+        final path = options.path;
+        if (path.endsWith('/auth/login')) {
+          return _jsonResponse({
+            'data': {
+              'token': 'tok-kasir-bound',
+              'berlaku_sampai': '2026-12-25T06:00:00+07:00',
+              'user': {
+                'id': 3,
+                'nama': 'Petugas Kasir',
+                'email': 'kasir@bakul.test',
+                'role': {'id': 4, 'nama': 'Kasir', 'tipe_lokasi': 'kios'},
+                'lokasi': currentLokasi,
+                'permission': ['penjualan.ritel', 'penjualan.lihat', 'laporan.kasir'],
+              },
+            },
+          });
+        }
+        if (path.endsWith('/auth/me')) {
+          return _jsonResponse({
+            'data': {
+              'id': 3,
+              'nama': 'Petugas Kasir',
+              'email': 'kasir@bakul.test',
+              'role': {'id': 4, 'nama': 'Kasir', 'tipe_lokasi': 'kios'},
+              'lokasi': currentLokasi,
+              'permission': ['penjualan.ritel', 'penjualan.lihat', 'laporan.kasir'],
+            },
+          });
+        }
+        if (path.endsWith('/kios')) {
+          return _jsonResponse({
+            'data': [
+              {'id': 3, 'tipe': 'kios', 'nama': 'Kios Pasar', 'alamat': 'Blok A No. 12'},
+              {'id': 4, 'tipe': 'kios', 'nama': 'Kios Terminal', 'alamat': 'Lantai 1 No. 3'},
+            ],
+            'meta': {'current_page': 1, 'last_page': 1, 'per_page': 200, 'total': 2},
+          });
+        }
+        if (path.endsWith('/gudang')) {
+          return _jsonResponse({
+            'data': [
+              {'id': 1, 'tipe': 'gudang', 'nama': 'Gudang Utama', 'alamat': 'Jl. Raya 1'},
+              {'id': 2, 'tipe': 'gudang', 'nama': 'Gudang Utara', 'alamat': 'Jl. Raya 9'},
+            ],
+            'meta': {'current_page': 1, 'last_page': 1, 'per_page': 200, 'total': 2},
+          });
+        }
+        if (path.endsWith('/metode-pembayaran')) {
+          return _jsonResponse({
+            'data': [
+              {'id': 1, 'nama': 'Tunai', 'jenis': 'tunai', 'no_rekening': null},
+            ],
+            'meta': {'current_page': 1, 'last_page': 1, 'per_page': 200, 'total': 1},
+          });
+        }
+        if (path.endsWith('/customer') ||
+            path.endsWith('/kategori-biaya') ||
+            path.endsWith('/barang') ||
+            path.endsWith('/penjualan') ||
+            path.endsWith('/permintaan')) {
+          return _jsonResponse({
+            'data': [],
+            'meta': {'current_page': 1, 'last_page': 1, 'per_page': 200, 'total': 0},
+          });
+        }
+        if (path.endsWith('/shift/aktif')) {
+          return _jsonResponse({'data': null});
+        }
+        return _jsonResponse({'message': 'ok'});
+      });
+
+      final repo = ApiPosRepository(client: ApiClient(dio: dio));
+      final controller = PosController(
+        repository: repo,
+        storage: MemoryLocalStorage(),
+        autoInitialize: false,
+      );
+      addTearDown(controller.dispose);
+
+      final res = await controller.loginAsync(
+        username: 'kasir@bakul.test',
+        password: 'password',
+      );
+      expect(res.success, isTrue);
+      expect(controller.isBoundToKios, isTrue);
+      expect(controller.canSwitchKios, isFalse);
+      expect(controller.canSwitchWarehouse, isTrue);
+      expect(controller.needsKiosSelection, isFalse);
+      expect(controller.activeKios?.id, '3');
+      expect(controller.activeKios?.name, 'Kios Pasar');
+      expect(controller.activeKios?.address, 'Blok A No. 12');
+      expect(controller.accessibleKiosList.map((k) => k.id).toList(), ['3']);
+
+      // Attempting to switch to another kios is blocked
+      await controller.selectKios(
+        const KiosLocation(
+          id: '4',
+          code: 'KIOS-04',
+          name: 'Kios Terminal',
+          address: 'Lantai 1 No. 3',
+          phone: '-',
+        ),
+      );
+      expect(controller.activeKios?.id, '3');
+
+      // Admin reassigns kasir to Kios Terminal (id=4) -> refreshUserProfile updates immediately!
+      currentLokasi = {'id': 4, 'nama': 'Kios Terminal', 'tipe': 'kios'};
+      final refreshed = await controller.refreshUserProfile(showFeedback: false);
+      expect(refreshed, isTrue);
+      expect(controller.activeKios?.id, '4');
+      expect(controller.activeKios?.name, 'Kios Terminal');
+      expect(controller.accessibleKiosList.map((k) => k.id).toList(), ['4']);
+    });
+
+    test('Unassigned Kasir blocks transactions & shift without forcing KiosPickerModal, then unlocks after admin assignment', () async {
+      final dio = Dio();
+      Map<String, dynamic>? currentLokasi;
+
+      dio.httpClientAdapter = _FakeHttpAdapter((options) async {
+        final path = options.path;
+        if (path.endsWith('/auth/login')) {
+          return _jsonResponse({
+            'data': {
+              'token': 'tok-unassigned',
+              'berlaku_sampai': '2026-12-25T06:00:00+07:00',
+              'user': {
+                'id': 8,
+                'nama': 'Kasir Baru',
+                'email': 'baru@bakul.test',
+                'role': {'id': 4, 'nama': 'Kasir', 'tipe_lokasi': 'kios'},
+                'lokasi': currentLokasi,
+                'permission': ['penjualan.ritel', 'penjualan.lihat'],
+              },
+            },
+          });
+        }
+        if (path.endsWith('/auth/me')) {
+          return _jsonResponse({
+            'data': {
+              'id': 8,
+              'nama': 'Kasir Baru',
+              'email': 'baru@bakul.test',
+              'role': {'id': 4, 'nama': 'Kasir', 'tipe_lokasi': 'kios'},
+              'lokasi': currentLokasi,
+              'permission': ['penjualan.ritel', 'penjualan.lihat'],
+            },
+          });
+        }
+        if (path.endsWith('/kios')) {
+          return _jsonResponse({
+            'data': [
+              {'id': 3, 'tipe': 'kios', 'nama': 'Kios Pasar', 'alamat': 'Blok A'},
+            ],
+            'meta': {'current_page': 1, 'last_page': 1, 'per_page': 200, 'total': 1},
+          });
+        }
+        if (path.endsWith('/metode-pembayaran')) {
+          return _jsonResponse({
+            'data': [
+              {'id': 1, 'nama': 'Tunai', 'jenis': 'tunai', 'no_rekening': null},
+            ],
+            'meta': {'current_page': 1, 'last_page': 1, 'per_page': 200, 'total': 1},
+          });
+        }
+        if (path.endsWith('/shift/aktif')) {
+          return _jsonResponse({'data': null});
+        }
+        return _jsonResponse({
+          'data': [],
+          'meta': {'current_page': 1, 'last_page': 1, 'per_page': 200, 'total': 0},
+        });
+      });
+
+      final controller = PosController(
+        repository: ApiPosRepository(client: ApiClient(dio: dio)),
+        storage: MemoryLocalStorage(),
+        autoInitialize: false,
+      );
+      addTearDown(controller.dispose);
+
+      final res = await controller.loginAsync(
+        username: 'baru@bakul.test',
+        password: 'password',
+      );
+      expect(res.success, isTrue);
+      expect(controller.isUnassignedLocation, isTrue);
+      expect(controller.activeKios, isNull);
+      expect(controller.needsKiosSelection, isFalse);
+      expect(controller.needsOpenShift, isFalse);
+      expect(controller.accessibleKiosList, isEmpty);
+
+      // Opening shift fails cleanly with 403 ApiException
+      await expectLater(
+        controller.openShiftAsync(openingCash: 100000),
+        throwsA(isA<ApiException>().having((e) => e.statusCode, 'status', 403)),
+      );
+
+      // Admin assigns Kios Pasar -> refreshUserProfile unlocks the kasir!
+      currentLokasi = {'id': 3, 'nama': 'Kios Pasar', 'tipe': 'kios'};
+      await controller.refreshUserProfile(showFeedback: false);
+      expect(controller.isUnassignedLocation, isFalse);
+      expect(controller.activeKios?.id, '3');
+      expect(controller.needsOpenShift, isTrue);
+    });
+
+    test('Bound Gudang user auto-locks selectedWarehouse and blocks switching warehouse', () async {
+      final boundGudangUser = const EmployeeUser(
+        id: 'u-gdg-2',
+        name: 'Kepala Gudang Utara',
+        username: 'gdg_utara',
+        email: 'gdg2@bakul.test',
+        phone: '-',
+        role: UserRole.gudang,
+        password: '',
+        roleName: 'Petugas Gudang',
+        roleLocationType: 'gudang',
+        boundLocationId: 'gudang-2',
+        boundLocationName: 'Gudang Utara',
+        boundLocationType: 'gudang',
+        permissions: ['penjualan.ritel', 'barang.lihat'],
+      );
+
+      final controller = PosController.demo(initialUser: boundGudangUser);
+      addTearDown(controller.dispose);
+
+      expect(controller.isBoundToGudang, isTrue);
+      expect(controller.canSwitchWarehouse, isFalse);
+      expect(controller.canSwitchKios, isFalse);
+      expect(controller.needsKiosSelection, isFalse);
+      expect(controller.selectedWarehouse?.id, 'gudang-2');
+      expect(controller.accessibleWarehouseList.map((w) => w.id).toList(), ['gudang-2']);
+
+      // Trying to switch to gudang-1 is ignored
+      await controller.selectWarehouse(controller.warehouseList.first);
+      expect(controller.selectedWarehouse?.id, 'gudang-2');
+    });
+
+    test('Login 429 Retry-After header propagates to LoginAttemptResult.retryAfterSeconds', () async {
+      final dio = Dio();
+      dio.httpClientAdapter = _FakeHttpAdapter((options) async {
+        return _jsonResponse(
+          {'message': 'Too Many Attempts.'},
+          statusCode: 429,
+          headers: {
+            'retry-after': ['42'],
+          },
+        );
+      });
+
+      final controller = PosController(
+        repository: ApiPosRepository(client: ApiClient(dio: dio)),
+        storage: MemoryLocalStorage(),
+        autoInitialize: false,
+      );
+      addTearDown(controller.dispose);
+
+      final res = await controller.loginAsync(
+        username: 'kasir@bakul.test',
+        password: 'wrong',
+      );
+      expect(res.success, isFalse);
+      expect(res.retryAfterSeconds, 42);
+      expect(res.errorMessage, contains('42 detik'));
+    });
+  });
+
+  group('Printer Settings & Cross-Platform Printing (macOS & Windows)', () {
+    test('PrinterSettings persists to DiskLocalStorage and reloads cleanly', () async {
+      SharedPreferences.setMockInitialValues({});
+      final tempDir = Directory.systemTemp.createTempSync('bakul_printer_test_');
+      addTearDown(() => tempDir.deleteSync(recursive: true));
+
+      final storage = DiskLocalStorage(customDirectory: tempDir);
+      await storage.init();
+
+      const custom = PrinterSettings(
+        connectionMode: PrinterConnectionMode.networkEscPos,
+        receiptPrinterUrl: 'cups://EPSON_TM_T82',
+        receiptPrinterName: 'EPSON TM-T82',
+        reportPrinterUrl: 'cups://Canon_A4',
+        reportPrinterName: 'Canon A4',
+        networkHost: '192.168.1.200',
+        networkPort: 9100,
+        paperSize: ReceiptPaperSize.mm58,
+        directPrint: true,
+        autoPrintOnCheckout: true,
+        openCashDrawer: true,
+        autoCutPaper: true,
+        copies: 2,
+        headerSubtitle: 'Cabang Pasar Baru',
+        footerLine1: 'Terima kasih banyak!',
+        footerLine2: 'WA: 0812-3456-7890',
+      );
+
+      await storage.savePrinterSettings(custom);
+      final reloaded = await storage.loadPrinterSettings();
+      expect(reloaded.connectionMode, PrinterConnectionMode.networkEscPos);
+      expect(reloaded.networkHost, '192.168.1.200');
+      expect(reloaded.networkPort, 9100);
+      expect(reloaded.paperSize, ReceiptPaperSize.mm58);
+      expect(reloaded.autoPrintOnCheckout, isTrue);
+      expect(reloaded.openCashDrawer, isTrue);
+      expect(reloaded.copies, 2);
+      expect(reloaded.headerSubtitle, 'Cabang Pasar Baru');
+      expect(reloaded.footerLine1, 'Terima kasih banyak!');
+    });
+
+    test('PrinterService generates valid thermal PDF (58mm/80mm/A4) and ESC/POS bytes with drawer kick & auto-cut', () async {
+      final sampleTrx = TransactionRecord(
+        id: 'RTL-20261224-00010',
+        timestamp: DateTime(2026, 12, 24, 10, 30),
+        kiosName: 'Kios Pasar Baru',
+        cashierName: 'Petugas Kasir',
+        customerName: 'Ibu Sari',
+        items: const [
+          CartItem(
+            productId: '1',
+            name: 'Bayam Hijau',
+            category: 'sayur',
+            image: '',
+            saleType: SaleType.unit,
+            unit: 'ikat',
+            price: 3500,
+            qty: 2,
+            subtotal: 7000,
+          ),
+        ],
+        subtotal: 7000,
+        discountAmount: 0,
+        total: 7000,
+        paymentMethodName: 'Tunai',
+        isCashPayment: true,
+        paidAmount: 10000,
+        changeAmount: 3000,
+      );
+
+      for (final size in ReceiptPaperSize.values) {
+        final settings = PrinterSettings(paperSize: size);
+        final fmt = PrinterService.receiptPageFormat(sampleTrx, settings);
+        expect(fmt.width.isFinite, isTrue);
+        expect(fmt.height.isFinite, isTrue);
+        expect(fmt.height, greaterThan(0));
+        final pdfBytes = await PrinterService.buildReceiptPdfBytes(
+          sampleTrx,
+          settings,
+        );
+        expect(pdfBytes.length, greaterThan(400));
+        expect(utf8.decode(pdfBytes.take(5).toList()), '%PDF-');
+      }
+
+      final escBytes = PrinterService.buildEscPosReceiptBytes(
+        sampleTrx,
+        const PrinterSettings(
+          connectionMode: PrinterConnectionMode.networkEscPos,
+          paperSize: ReceiptPaperSize.mm58,
+          openCashDrawer: true,
+          autoCutPaper: true,
+        ),
+      );
+      // Starts with ESC @ (0x1B, 0x40)
+      expect(escBytes[0], 0x1B);
+      expect(escBytes[1], 0x40);
+      // Contains Cash Drawer kick ESC p 0 25 250 (0x1B, 0x70, 0x00, 0x19, 0xFA)
+      expect(escBytes[2], 0x1B);
+      expect(escBytes[3], 0x70);
+      // Ends with GS V 66 0 auto-cut (0x1D, 0x56, 0x42, 0x00)
+      expect(escBytes.sublist(escBytes.length - 4), [0x1D, 0x56, 0x42, 0x00]);
+      // Contains store name & invoice ID
+      final asciiText = latin1.decode(escBytes, allowInvalid: true);
+      expect(asciiText, contains('KIOS PASAR BARU'));
+      expect(asciiText, contains('RTL-20261224-00010'));
+    });
+
+    test('PosController saves printer settings and runs test receipt print cleanly', () async {
+      final controller = PosController.demo();
+      addTearDown(controller.dispose);
+
+      final printers = await controller.discoverSystemPrinters();
+      expect(printers.length, greaterThanOrEqualTo(2));
+
+      await controller.savePrinterSettings(
+        PrinterSettings(
+          connectionMode: PrinterConnectionMode.systemDriver,
+          receiptPrinterUrl: printers.first.url,
+          receiptPrinterName: printers.first.name,
+          paperSize: ReceiptPaperSize.mm80,
+          copies: 2,
+        ),
+      );
+      expect(controller.printerSettings.receiptPrinterName, printers.first.name);
+      expect(controller.printerSettings.copies, 2);
+
+      final testRes = await controller.printTestReceiptAsync();
+      expect(testRes.ok, isTrue);
+      expect(testRes.message, contains(printers.first.name));
+    });
+
+    test('DailyReportExporter builds valid finite PDFs across all paper types, orientations, and custom margins', () async {
+      final sampleData = DailyReportExportData(
+        date: DateTime(2026, 12, 24),
+        kiosName: 'Kios Terminal',
+        cashierFilterLabel: 'Petugas Kasir',
+        totalRevenue: 152000,
+        totalDiscount: 0,
+        totalTransactions: 2,
+        averageBasket: 76000,
+        cashTotal: 76000,
+        nonCashTotal: 76000,
+        peakHourLabel: '22:00-23:00 (2 trx)',
+        methodBreakdown: const [
+          (name: 'Tunai', amount: 76000, pct: 50),
+          (name: 'Transfer Bank', amount: 76000, pct: 50),
+        ],
+        topProducts: const [
+          (name: 'Beras Premium 5 kg', revenue: 152000, count: 2),
+        ],
+        transactions: [
+          TransactionRecord(
+            id: 'RTL-20261224-001',
+            timestamp: DateTime(2026, 12, 24, 22, 57),
+            cashierName: 'Petugas Kasir',
+            customerName: 'Pelanggan Umum',
+            items: const [],
+            subtotal: 76000,
+            discountAmount: 0,
+            total: 76000,
+            paidAmount: 76000,
+            changeAmount: 0,
+          ),
+        ],
+      );
+
+      for (final paper in ReportPaperType.values) {
+        final opts = ReportPrintOptions(
+          paperType: paper,
+          isLandscape: paper == ReportPaperType.a4,
+          marginPreset: ReportMarginPreset.custom,
+          marginTopMm: 10,
+          marginBottomMm: 12,
+          marginLeftMm: 8,
+          marginRightMm: 8,
+        );
+        final fmt = opts.toPdfPageFormat(transactionCount: 1);
+        expect(fmt.width.isFinite, isTrue);
+        expect(fmt.height.isFinite, isTrue);
+        final bytes = await DailyReportExporter.buildPdfBytes(
+          sampleData,
+          options: opts,
+        );
+        expect(bytes.length, greaterThan(400));
+        expect(utf8.decode(bytes.take(5).toList()), '%PDF-');
+      }
     });
   });
 }

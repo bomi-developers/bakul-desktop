@@ -112,6 +112,10 @@ abstract class LocalStorage {
   // Recent Login History (never stores passwords)
   Future<List<RecentLoginAccount>> loadRecentLogins();
   Future<void> saveRecentLogins(List<RecentLoginAccount> items);
+
+  // Printer Settings (macOS & Windows)
+  Future<PrinterSettings> loadPrinterSettings();
+  Future<void> savePrinterSettings(PrinterSettings settings);
 }
 
 /// Production desktop local store: SharedPreferences for small metadata/session,
@@ -125,6 +129,7 @@ class DiskLocalStorage implements LocalStorage {
   static const _kUserJson = 'bakul_current_user_json';
   static const _kActiveKiosJson = 'bakul_active_kios_json';
   static const _kActiveShiftJson = 'bakul_active_shift_json';
+  static const _kPrinterSettingsJson = 'bakul_printer_settings_json';
 
   SharedPreferences? _prefs;
   Directory? _cacheDir;
@@ -514,6 +519,26 @@ class DiskLocalStorage implements LocalStorage {
         'recent_logins.json',
         items.take(5).map((e) => e.toJson()).toList(),
       );
+
+  @override
+  Future<PrinterSettings> loadPrinterSettings() async {
+    final prefs = await _ensurePrefs;
+    final raw = prefs.getString(_kPrinterSettingsJson);
+    if (raw == null || raw.isEmpty) return const PrinterSettings();
+    try {
+      return PrinterSettings.fromJson(
+        Map<String, dynamic>.from(jsonDecode(raw) as Map),
+      );
+    } catch (_) {
+      return const PrinterSettings();
+    }
+  }
+
+  @override
+  Future<void> savePrinterSettings(PrinterSettings settings) async {
+    final prefs = await _ensurePrefs;
+    await prefs.setString(_kPrinterSettingsJson, jsonEncode(settings.toJson()));
+  }
 }
 
 /// Fast in-memory implementation for unit tests & deterministic widget tests.
@@ -536,6 +561,7 @@ class MemoryLocalStorage implements LocalStorage {
   List<WarehouseRequest> _warehouseRequests = [];
   List<WarehouseRequest> _pendingRequests = [];
   List<RecentLoginAccount> _recentLogins = [];
+  PrinterSettings _printerSettings = const PrinterSettings();
 
   @override
   Future<void> init() async {}
@@ -683,4 +709,10 @@ class MemoryLocalStorage implements LocalStorage {
   @override
   Future<void> saveRecentLogins(List<RecentLoginAccount> items) async =>
       _recentLogins = List.from(items.take(5));
+
+  @override
+  Future<PrinterSettings> loadPrinterSettings() async => _printerSettings;
+  @override
+  Future<void> savePrinterSettings(PrinterSettings settings) async =>
+      _printerSettings = settings;
 }

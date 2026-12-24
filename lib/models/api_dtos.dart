@@ -90,6 +90,7 @@ class AkunDto {
       roleLocationType: roleTipeLokasi,
       boundLocationId: lokasi?.id.toString(),
       boundLocationName: lokasi?.nama,
+      boundLocationType: lokasi?.tipe,
       permissions: List<String>.unmodifiable(permission),
     );
   }
