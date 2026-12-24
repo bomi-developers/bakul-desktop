@@ -204,16 +204,25 @@ class _AccountModalState extends State<AccountModal> {
 
           if (_tab == 0) ...[
             _InfoRow(
-              icon: Icons.storefront_outlined,
-              label: 'Kios Aktif',
-              value: ctrl.activeKios != null
-                  ? '${ctrl.activeKios!.name} (${ctrl.activeKios!.code})'
-                  : 'Belum dipilih',
-              actionLabel: 'Ganti',
-              onAction: () {
-                Navigator.of(context).pop();
-                widget.onChangeKios();
-              },
+              icon: ctrl.isBoundToGudang
+                  ? Icons.warehouse_outlined
+                  : Icons.storefront_outlined,
+              label: ctrl.isBoundToGudang ? 'Gudang Aktif' : 'Kios Aktif',
+              value: ctrl.isUnassignedLocation
+                  ? 'Belum ditempatkan (hubungi admin)'
+                  : (ctrl.activeKios != null
+                      ? '${ctrl.activeKios!.name} (${ctrl.activeKios!.code})'
+                      : 'Belum dipilih'),
+              badgeLabel: !ctrl.canSwitchKios
+                  ? (ctrl.isUnassignedLocation ? 'Belum Diatur' : 'Terkunci')
+                  : null,
+              actionLabel: ctrl.canSwitchKios ? 'Ganti' : null,
+              onAction: ctrl.canSwitchKios
+                  ? () {
+                      Navigator.of(context).pop();
+                      widget.onChangeKios();
+                    }
+                  : null,
             ),
             const SizedBox(height: 8),
             _InfoRow(
@@ -396,6 +405,7 @@ class _InfoRow extends StatelessWidget {
   final IconData icon;
   final String label;
   final String value;
+  final String? badgeLabel;
   final String? actionLabel;
   final VoidCallback? onAction;
 
@@ -403,6 +413,7 @@ class _InfoRow extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.value,
+    this.badgeLabel,
     this.actionLabel,
     this.onAction,
   });
@@ -442,7 +453,36 @@ class _InfoRow extends StatelessWidget {
               ),
             ),
           ),
-          if (actionLabel != null && onAction != null) ...[
+          if (badgeLabel != null) ...[
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: PosColors.surfaceSubtle,
+                borderRadius: BorderRadius.circular(7),
+                border: Border.all(color: PosColors.border),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.lock_outline_rounded,
+                    size: 12,
+                    color: PosColors.textSecondary,
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    badgeLabel!,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: PosColors.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ] else if (actionLabel != null && onAction != null) ...[
             const SizedBox(width: 8),
             MouseRegion(
               cursor: SystemMouseCursors.click,

@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:excel/excel.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -45,8 +46,164 @@ class DailyReportExportData {
   String get baseFileName => 'Laporan_Harian_$isoDate';
 }
 
+enum ReportPaperType {
+  a4('A4', '210 x 297 mm', 210, 297, false),
+  a5('A5', '148 x 210 mm', 148, 210, false),
+  letter('Letter', '216 x 279 mm', 216, 279, false),
+  f4('F4 / Folio', '215 x 330 mm', 215, 330, false),
+  thermal80('Thermal 80mm', '80 mm roll', 80, 220, true),
+  thermal58('Thermal 58mm', '58 mm roll', 58, 220, true);
+
+  final String label;
+  final String sizeLabel;
+  final double widthMm;
+  final double heightMm;
+  final bool isThermal;
+
+  const ReportPaperType(
+    this.label,
+    this.sizeLabel,
+    this.widthMm,
+    this.heightMm,
+    this.isThermal,
+  );
+}
+
+enum ReportMarginPreset {
+  narrow('Sempit', 8),
+  normal('Normal', 14),
+  wide('Lebar', 22),
+  custom('Kustom', 14);
+
+  final String label;
+  final double defaultMm;
+
+  const ReportMarginPreset(this.label, this.defaultMm);
+}
+
+class ReportPrintOptions {
+  final ReportPaperType paperType;
+  final bool isLandscape;
+  final ReportMarginPreset marginPreset;
+  final double marginTopMm;
+  final double marginBottomMm;
+  final double marginLeftMm;
+  final double marginRightMm;
+  final int copies;
+
+  const ReportPrintOptions({
+    this.paperType = ReportPaperType.a4,
+    this.isLandscape = false,
+    this.marginPreset = ReportMarginPreset.normal,
+    this.marginTopMm = 14,
+    this.marginBottomMm = 14,
+    this.marginLeftMm = 14,
+    this.marginRightMm = 14,
+    this.copies = 1,
+  });
+
+  bool get effectiveLandscape => !paperType.isThermal && isLandscape;
+
+  double get effectiveWidthMm =>
+      effectiveLandscape ? paperType.heightMm : paperType.widthMm;
+
+  double get effectiveHeightMm =>
+      effectiveLandscape ? paperType.widthMm : paperType.heightMm;
+
+  /// Strictly finite `PdfPageFormat` for both macOS & Windows printing.
+  PdfPageFormat toPdfPageFormat({int transactionCount = 0}) {
+    if (paperType.isThermal) {
+      final is58 = paperType == ReportPaperType.thermal58;
+      final estHeight =
+          (120.0 + (transactionCount * (is58 ? 8.5 : 7.5)) + marginTopMm + marginBottomMm)
+              .clamp(130.0, 1400.0);
+      return PdfPageFormat(
+        paperType.widthMm * PdfPageFormat.mm,
+        estHeight * PdfPageFormat.mm,
+        marginTop: marginTopMm.clamp(1, 20) * PdfPageFormat.mm,
+        marginBottom: marginBottomMm.clamp(1, 20) * PdfPageFormat.mm,
+        marginLeft: marginLeftMm.clamp(1, 15) * PdfPageFormat.mm,
+        marginRight: marginRightMm.clamp(1, 15) * PdfPageFormat.mm,
+      );
+    }
+
+    return PdfPageFormat(
+      effectiveWidthMm * PdfPageFormat.mm,
+      effectiveHeightMm * PdfPageFormat.mm,
+      marginTop: marginTopMm.clamp(0, 50) * PdfPageFormat.mm,
+      marginBottom: marginBottomMm.clamp(0, 50) * PdfPageFormat.mm,
+      marginLeft: marginLeftMm.clamp(0, 50) * PdfPageFormat.mm,
+      marginRight: marginRightMm.clamp(0, 50) * PdfPageFormat.mm,
+    );
+  }
+
+  String get cacheKey =>
+      '${paperType.name}|$effectiveLandscape|${marginTopMm.toStringAsFixed(1)}|'
+      '${marginBottomMm.toStringAsFixed(1)}|${marginLeftMm.toStringAsFixed(1)}|'
+      '${marginRightMm.toStringAsFixed(1)}';
+
+  ReportPrintOptions copyWith({
+    ReportPaperType? paperType,
+    bool? isLandscape,
+    ReportMarginPreset? marginPreset,
+    double? marginTopMm,
+    double? marginBottomMm,
+    double? marginLeftMm,
+    double? marginRightMm,
+    int? copies,
+  }) {
+    return ReportPrintOptions(
+      paperType: paperType ?? this.paperType,
+      isLandscape: isLandscape ?? this.isLandscape,
+      marginPreset: marginPreset ?? this.marginPreset,
+      marginTopMm: marginTopMm ?? this.marginTopMm,
+      marginBottomMm: marginBottomMm ?? this.marginBottomMm,
+      marginLeftMm: marginLeftMm ?? this.marginLeftMm,
+      marginRightMm: marginRightMm ?? this.marginRightMm,
+      copies: (copies ?? this.copies).clamp(1, 5),
+    );
+  }
+}
+
 class DailyReportExporter {
   DailyReportExporter._();
+
+  static pw.Font? _sansRegular;
+  static pw.Font? _sansBold;
+  static pw.Font? _monoRegular;
+  static pw.Font? _monoBold;
+
+  static Future<({pw.Font regular, pw.Font bold})> _loadSansFonts() async {
+    if (_sansRegular != null && _sansBold != null) {
+      return (regular: _sansRegular!, bold: _sansBold!);
+    }
+    try {
+      final regData = await rootBundle.load('assets/fonts/Roboto-Regular.ttf');
+      final boldData = await rootBundle.load('assets/fonts/Roboto-Bold.ttf');
+      _sansRegular = pw.Font.ttf(regData);
+      _sansBold = pw.Font.ttf(boldData);
+      return (regular: _sansRegular!, bold: _sansBold!);
+    } catch (_) {
+      return (regular: pw.Font.helvetica(), bold: pw.Font.helveticaBold());
+    }
+  }
+
+  static Future<({pw.Font regular, pw.Font bold})> _loadMonoFonts() async {
+    if (_monoRegular != null && _monoBold != null) {
+      return (regular: _monoRegular!, bold: _monoBold!);
+    }
+    try {
+      final regData =
+          await rootBundle.load('assets/fonts/RobotoMono-Regular.ttf');
+      final boldData =
+          await rootBundle.load('assets/fonts/RobotoMono-Bold.ttf');
+      _monoRegular = pw.Font.ttf(regData);
+      _monoBold = pw.Font.ttf(boldData);
+      return (regular: _monoRegular!, bold: _monoBold!);
+    } catch (_) {
+      return (regular: pw.Font.courier(), bold: pw.Font.courierBold());
+    }
+  }
 
   /// Generates genuine `.xlsx` Excel workbook bytes with Ringkasan & Transaksi sheets.
   static Uint8List buildExcelBytes(DailyReportExportData data) {
@@ -272,355 +429,619 @@ class DailyReportExporter {
     return Uint8List.fromList(encoded ?? const []);
   }
 
-  /// Generates crisp, print-ready A4 PDF bytes for Daily Report.
-  static Future<Uint8List> buildPdfBytes(DailyReportExportData data) async {
+  /// Generates crisp, print-ready PDF bytes for Daily Report with chosen paper size & margins.
+  static Future<Uint8List> buildPdfBytes(
+    DailyReportExportData data, {
+    ReportPrintOptions options = const ReportPrintOptions(),
+  }) async {
+    if (options.paperType.isThermal) {
+      return _buildThermalReportPdfBytes(data, options);
+    }
+
+    final fonts = await _loadSansFonts();
+    final pageFormat = options.toPdfPageFormat(
+      transactionCount: data.transactions.length,
+    );
+    final isCompact = options.paperType == ReportPaperType.a5 &&
+        !options.effectiveLandscape;
+    final scale = isCompact ? 0.84 : 1.0;
+
     final doc = pw.Document(
       title: 'Laporan Harian ${data.isoDate}',
       author: 'Sayur Segar POS',
+      theme: pw.ThemeData.withFont(
+        base: fonts.regular,
+        bold: fonts.bold,
+      ),
     );
 
     final primary = PdfColor.fromHex('#1B6B4A');
-    final primarySoft = PdfColor.fromHex('#EAF5EF');
-    final border = PdfColor.fromHex('#D9E2DC');
-    final subtle = PdfColor.fromHex('#F6F9F7');
-    final muted = PdfColor.fromHex('#64746B');
+    final headerBg = PdfColor.fromHex('#EDF4F0');
+    final border = PdfColor.fromHex('#B9C7BF');
+    final subtle = PdfColor.fromHex('#F8FAF9');
+    final muted = PdfColor.fromHex('#526158');
     final dark = PdfColor.fromHex('#16211B');
 
-    pw.Widget kpiBox(String label, String value, String sub) {
-      return pw.Expanded(
-        child: pw.Container(
-          padding: const pw.EdgeInsets.all(9),
-          decoration: pw.BoxDecoration(
-            color: subtle,
-            borderRadius: const pw.BorderRadius.all(pw.Radius.circular(6)),
-            border: pw.Border.all(color: border),
-          ),
-          child: pw.Column(
-            crossAxisAlignment: pw.CrossAxisAlignment.start,
-            children: [
-              pw.Text(
-                label,
-                style: pw.TextStyle(fontSize: 8.5, color: muted),
-              ),
-              pw.SizedBox(height: 3),
-              pw.Text(
-                value,
-                style: pw.TextStyle(
-                  fontSize: 12,
-                  fontWeight: pw.FontWeight.bold,
-                  color: dark,
-                ),
-              ),
-              pw.SizedBox(height: 2),
-              pw.Text(
-                sub,
-                style: pw.TextStyle(fontSize: 7.5, color: muted),
-              ),
-            ],
-          ),
-        ),
+    final sectionTitleStyle = pw.TextStyle(
+      fontSize: 9.5 * scale,
+      fontWeight: pw.FontWeight.bold,
+      color: dark,
+    );
+    final thStyle = pw.TextStyle(
+      fontSize: 8.2 * scale,
+      fontWeight: pw.FontWeight.bold,
+      color: dark,
+    );
+    final tdStyle = pw.TextStyle(
+      fontSize: 8.0 * scale,
+      color: dark,
+    );
+    final tdBoldStyle = pw.TextStyle(
+      fontSize: 8.0 * scale,
+      fontWeight: pw.FontWeight.bold,
+      color: dark,
+    );
+    final cellPad = pw.EdgeInsets.symmetric(
+      horizontal: 6 * scale,
+      vertical: 4.5 * scale,
+    );
+
+    pw.Widget cell(
+      String text, {
+      pw.TextStyle? style,
+      pw.Alignment alignment = pw.Alignment.centerLeft,
+      PdfColor? bg,
+    }) {
+      return pw.Container(
+        color: bg,
+        padding: cellPad,
+        alignment: alignment,
+        child: pw.Text(text, style: style ?? tdStyle),
       );
     }
 
     doc.addPage(
       pw.MultiPage(
-        pageFormat: PdfPageFormat.a4,
-        margin: const pw.EdgeInsets.all(24),
+        pageFormat: pageFormat,
+        margin: pw.EdgeInsets.fromLTRB(
+          options.marginLeftMm.clamp(0, 50) * PdfPageFormat.mm,
+          options.marginTopMm.clamp(0, 50) * PdfPageFormat.mm,
+          options.marginRightMm.clamp(0, 50) * PdfPageFormat.mm,
+          options.marginBottomMm.clamp(0, 50) * PdfPageFormat.mm,
+        ),
         footer: (context) => pw.Container(
-          padding: const pw.EdgeInsets.only(top: 8),
+          padding: const pw.EdgeInsets.only(top: 6),
           decoration: pw.BoxDecoration(
-            border: pw.Border(top: pw.BorderSide(color: border)),
+            border: pw.Border(top: pw.BorderSide(color: border, width: 0.6)),
           ),
           child: pw.Row(
             mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
             children: [
               pw.Text(
                 'Dicetak dari Sayur Segar POS | ${formatReceiptDate(DateTime.now())}',
-                style: pw.TextStyle(fontSize: 8, color: muted),
+                style: pw.TextStyle(fontSize: 7.5 * scale, color: muted),
               ),
               pw.Text(
                 'Hal ${context.pageNumber} / ${context.pagesCount}',
-                style: pw.TextStyle(fontSize: 8, color: muted),
+                style: pw.TextStyle(fontSize: 7.5 * scale, color: muted),
               ),
             ],
           ),
         ),
         build: (context) => [
-          // Header Banner
-          pw.Container(
-            padding: const pw.EdgeInsets.all(14),
-            decoration: pw.BoxDecoration(
-              color: primary,
-              borderRadius: const pw.BorderRadius.all(pw.Radius.circular(8)),
-            ),
-            child: pw.Row(
-              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-              children: [
-                pw.Column(
-                  crossAxisAlignment: pw.CrossAxisAlignment.start,
-                  children: [
-                    pw.Text(
-                      'LAPORAN HARIAN KASIR',
-                      style: pw.TextStyle(
-                        fontSize: 14,
-                        fontWeight: pw.FontWeight.bold,
-                        color: PdfColors.white,
-                      ),
-                    ),
-                    pw.SizedBox(height: 3),
-                    pw.Text(
-                      '${data.kiosName}  |  ${data.cashierFilterLabel}',
-                      style: const pw.TextStyle(
-                        fontSize: 9.5,
-                        color: PdfColors.white,
-                      ),
-                    ),
-                  ],
-                ),
-                pw.Container(
-                  padding: const pw.EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 5,
-                  ),
-                  decoration: pw.BoxDecoration(
-                    color: primarySoft,
-                    borderRadius: const pw.BorderRadius.all(
-                      pw.Radius.circular(5),
-                    ),
-                  ),
-                  child: pw.Text(
-                    formatFullDateId(data.date),
+          // Clean Formal Document Title (no card/banner box)
+          pw.Row(
+            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: pw.CrossAxisAlignment.end,
+            children: [
+              pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.Text(
+                    'LAPORAN HARIAN KASIR',
                     style: pw.TextStyle(
-                      fontSize: 9.5,
+                      fontSize: 13.5 * scale,
                       fontWeight: pw.FontWeight.bold,
                       color: primary,
                     ),
                   ),
-                ),
-              ],
-            ),
-          ),
-          pw.SizedBox(height: 12),
-
-          // 4 KPI Summary Cards
-          pw.Row(
-            children: [
-              kpiBox(
-                'Total Omzet',
-                formatRupiah(data.totalRevenue),
-                data.totalDiscount > 0
-                    ? 'Diskon: ${formatRupiah(data.totalDiscount)}'
-                    : 'Pendapatan bersih',
-              ),
-              pw.SizedBox(width: 8),
-              kpiBox(
-                'Jumlah Transaksi',
-                '${data.totalTransactions} struk',
-                'Jam ramai: ${data.peakHourLabel.replaceAll('–', '-')}',
-              ),
-              pw.SizedBox(width: 8),
-              kpiBox(
-                'Rata-rata Belanja',
-                formatRupiah(data.averageBasket),
-                'Nilai per transaksi',
-              ),
-              pw.SizedBox(width: 8),
-              kpiBox(
-                'Non-Tunai',
-                formatRupiah(data.nonCashTotal),
-                'Tunai: ${formatRupiah(data.cashTotal)}',
-              ),
-            ],
-          ),
-          pw.SizedBox(height: 12),
-
-          // Insights: Payment Breakdown & Top Products
-          pw.Row(
-            crossAxisAlignment: pw.CrossAxisAlignment.start,
-            children: [
-              pw.Expanded(
-                child: pw.Container(
-                  padding: const pw.EdgeInsets.all(10),
-                  decoration: pw.BoxDecoration(
-                    borderRadius: const pw.BorderRadius.all(
-                      pw.Radius.circular(6),
-                    ),
-                    border: pw.Border.all(color: border),
+                  pw.SizedBox(height: 2),
+                  pw.Text(
+                    '${data.kiosName}  |  Filter Kasir: ${data.cashierFilterLabel}',
+                    style: pw.TextStyle(fontSize: 8.5 * scale, color: muted),
                   ),
-                  child: pw.Column(
-                    crossAxisAlignment: pw.CrossAxisAlignment.start,
-                    children: [
-                      pw.Text(
-                        'Komposisi Metode Pembayaran',
-                        style: pw.TextStyle(
-                          fontSize: 9.5,
-                          fontWeight: pw.FontWeight.bold,
-                          color: dark,
-                        ),
-                      ),
-                      pw.SizedBox(height: 6),
-                      ...data.methodBreakdown.map(
-                        (m) => pw.Padding(
-                          padding: const pw.EdgeInsets.symmetric(vertical: 2),
-                          child: pw.Row(
-                            mainAxisAlignment:
-                                pw.MainAxisAlignment.spaceBetween,
-                            children: [
-                              pw.Text(
-                                m.name,
-                                style: const pw.TextStyle(fontSize: 8.5),
-                              ),
-                              pw.Text(
-                                '${formatRupiah(m.amount)} (${m.pct}%)',
-                                style: pw.TextStyle(
-                                  fontSize: 8.5,
-                                  fontWeight: pw.FontWeight.bold,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+                ],
               ),
-              pw.SizedBox(width: 10),
-              pw.Expanded(
-                child: pw.Container(
-                  padding: const pw.EdgeInsets.all(10),
-                  decoration: pw.BoxDecoration(
-                    borderRadius: const pw.BorderRadius.all(
-                      pw.Radius.circular(6),
-                    ),
-                    border: pw.Border.all(color: border),
-                  ),
-                  child: pw.Column(
-                    crossAxisAlignment: pw.CrossAxisAlignment.start,
-                    children: [
-                      pw.Text(
-                        'Produk Terlaris',
-                        style: pw.TextStyle(
-                          fontSize: 9.5,
-                          fontWeight: pw.FontWeight.bold,
-                          color: dark,
-                        ),
-                      ),
-                      pw.SizedBox(height: 6),
-                      if (data.topProducts.isEmpty)
-                        pw.Text(
-                          'Belum ada data item terjual',
-                          style: pw.TextStyle(fontSize: 8.5, color: muted),
-                        )
-                      else
-                        ...data.topProducts.take(5).map(
-                              (p) => pw.Padding(
-                                padding:
-                                    const pw.EdgeInsets.symmetric(vertical: 2),
-                                child: pw.Row(
-                                  mainAxisAlignment:
-                                      pw.MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    pw.Expanded(
-                                      child: pw.Text(
-                                        '${p.name} (${p.count}x)',
-                                        style:
-                                            const pw.TextStyle(fontSize: 8.5),
-                                      ),
-                                    ),
-                                    pw.Text(
-                                      formatRupiah(p.revenue),
-                                      style: pw.TextStyle(
-                                        fontSize: 8.5,
-                                        fontWeight: pw.FontWeight.bold,
-                                        color: primary,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                    ],
-                  ),
+              pw.Text(
+                formatFullDateId(data.date),
+                style: pw.TextStyle(
+                  fontSize: 9.2 * scale,
+                  fontWeight: pw.FontWeight.bold,
+                  color: dark,
                 ),
               ),
             ],
           ),
-          pw.SizedBox(height: 14),
+          pw.SizedBox(height: 5 * scale),
+          pw.Divider(color: primary, thickness: 1.2, height: 1),
+          pw.SizedBox(height: 10 * scale),
 
+          // 1. Ringkasan Harian (Table)
+          pw.Text('1. Ringkasan Harian', style: sectionTitleStyle),
+          pw.SizedBox(height: 4 * scale),
+          pw.Table(
+            border: pw.TableBorder.all(color: border, width: 0.6),
+            columnWidths: const {
+              0: pw.FlexColumnWidth(2.2),
+              1: pw.FlexColumnWidth(2.0),
+              2: pw.FlexColumnWidth(2.2),
+              3: pw.FlexColumnWidth(2.0),
+            },
+            children: [
+              pw.TableRow(
+                decoration: pw.BoxDecoration(color: headerBg),
+                children: [
+                  cell('Indikator', style: thStyle),
+                  cell(
+                    'Nilai',
+                    style: thStyle,
+                    alignment: pw.Alignment.centerRight,
+                  ),
+                  cell('Indikator', style: thStyle),
+                  cell(
+                    'Nilai',
+                    style: thStyle,
+                    alignment: pw.Alignment.centerRight,
+                  ),
+                ],
+              ),
+              pw.TableRow(
+                children: [
+                  cell('Total Omzet'),
+                  cell(
+                    formatRupiah(data.totalRevenue),
+                    style: tdBoldStyle,
+                    alignment: pw.Alignment.centerRight,
+                  ),
+                  cell('Jumlah Transaksi'),
+                  cell(
+                    '${data.totalTransactions} struk',
+                    style: tdBoldStyle,
+                    alignment: pw.Alignment.centerRight,
+                  ),
+                ],
+              ),
+              pw.TableRow(
+                decoration: pw.BoxDecoration(color: subtle),
+                children: [
+                  cell('Total Diskon'),
+                  cell(
+                    formatRupiah(data.totalDiscount),
+                    alignment: pw.Alignment.centerRight,
+                  ),
+                  cell('Rata-rata Belanja'),
+                  cell(
+                    formatRupiah(data.averageBasket),
+                    alignment: pw.Alignment.centerRight,
+                  ),
+                ],
+              ),
+              pw.TableRow(
+                children: [
+                  cell('Pembayaran Tunai'),
+                  cell(
+                    formatRupiah(data.cashTotal),
+                    alignment: pw.Alignment.centerRight,
+                  ),
+                  cell('Pembayaran Non-Tunai'),
+                  cell(
+                    formatRupiah(data.nonCashTotal),
+                    alignment: pw.Alignment.centerRight,
+                  ),
+                ],
+              ),
+              pw.TableRow(
+                decoration: pw.BoxDecoration(color: subtle),
+                children: [
+                  cell('Jam Tersibuk'),
+                  cell(
+                    data.peakHourLabel.replaceAll('–', '-'),
+                    alignment: pw.Alignment.centerRight,
+                  ),
+                  cell('Tanggal Laporan'),
+                  cell(
+                    data.isoDate,
+                    alignment: pw.Alignment.centerRight,
+                  ),
+                ],
+              ),
+            ],
+          ),
+          pw.SizedBox(height: 11 * scale),
+
+          // 2. Komposisi Metode Pembayaran (Table)
+          pw.Text('2. Komposisi Metode Pembayaran', style: sectionTitleStyle),
+          pw.SizedBox(height: 4 * scale),
+          pw.Table(
+            border: pw.TableBorder.all(color: border, width: 0.6),
+            columnWidths: const {
+              0: pw.FixedColumnWidth(26),
+              1: pw.FlexColumnWidth(4),
+              2: pw.FlexColumnWidth(1.4),
+              3: pw.FlexColumnWidth(2.2),
+            },
+            children: [
+              pw.TableRow(
+                decoration: pw.BoxDecoration(color: headerBg),
+                children: [
+                  cell('No', style: thStyle, alignment: pw.Alignment.center),
+                  cell('Metode Pembayaran', style: thStyle),
+                  cell(
+                    'Porsi',
+                    style: thStyle,
+                    alignment: pw.Alignment.centerRight,
+                  ),
+                  cell(
+                    'Nominal',
+                    style: thStyle,
+                    alignment: pw.Alignment.centerRight,
+                  ),
+                ],
+              ),
+              if (data.methodBreakdown.isEmpty)
+                pw.TableRow(
+                  children: [
+                    cell('-', alignment: pw.Alignment.center),
+                    cell('Belum ada data pembayaran'),
+                    cell('0%', alignment: pw.Alignment.centerRight),
+                    cell(formatRupiah(0), alignment: pw.Alignment.centerRight),
+                  ],
+                )
+              else
+                ...data.methodBreakdown.asMap().entries.map((entry) {
+                  final i = entry.key;
+                  final m = entry.value;
+                  return pw.TableRow(
+                    decoration: i.isOdd ? pw.BoxDecoration(color: subtle) : null,
+                    children: [
+                      cell('${i + 1}', alignment: pw.Alignment.center),
+                      cell(m.name),
+                      cell(
+                        '${m.pct}%',
+                        alignment: pw.Alignment.centerRight,
+                      ),
+                      cell(
+                        formatRupiah(m.amount),
+                        style: tdBoldStyle,
+                        alignment: pw.Alignment.centerRight,
+                      ),
+                    ],
+                  );
+                }),
+              pw.TableRow(
+                decoration: pw.BoxDecoration(color: headerBg),
+                children: [
+                  cell(''),
+                  cell('TOTAL PENERIMAAN', style: tdBoldStyle),
+                  cell(
+                    '100%',
+                    style: tdBoldStyle,
+                    alignment: pw.Alignment.centerRight,
+                  ),
+                  cell(
+                    formatRupiah(data.totalRevenue),
+                    style: tdBoldStyle,
+                    alignment: pw.Alignment.centerRight,
+                  ),
+                ],
+              ),
+            ],
+          ),
+          pw.SizedBox(height: 11 * scale),
+
+          // 3. Produk Terlaris (Table)
+          pw.Text('3. Produk Terlaris', style: sectionTitleStyle),
+          pw.SizedBox(height: 4 * scale),
+          pw.Table(
+            border: pw.TableBorder.all(color: border, width: 0.6),
+            columnWidths: const {
+              0: pw.FixedColumnWidth(26),
+              1: pw.FlexColumnWidth(4.2),
+              2: pw.FlexColumnWidth(1.4),
+              3: pw.FlexColumnWidth(2.2),
+            },
+            children: [
+              pw.TableRow(
+                decoration: pw.BoxDecoration(color: headerBg),
+                children: [
+                  cell('No', style: thStyle, alignment: pw.Alignment.center),
+                  cell('Nama Produk', style: thStyle),
+                  cell(
+                    'Frekuensi',
+                    style: thStyle,
+                    alignment: pw.Alignment.centerRight,
+                  ),
+                  cell(
+                    'Total Omzet',
+                    style: thStyle,
+                    alignment: pw.Alignment.centerRight,
+                  ),
+                ],
+              ),
+              if (data.topProducts.isEmpty)
+                pw.TableRow(
+                  children: [
+                    cell('-', alignment: pw.Alignment.center),
+                    cell('Belum ada data item terjual'),
+                    cell('0x', alignment: pw.Alignment.centerRight),
+                    cell(formatRupiah(0), alignment: pw.Alignment.centerRight),
+                  ],
+                )
+              else
+                ...data.topProducts.take(10).toList().asMap().entries.map((entry) {
+                  final i = entry.key;
+                  final p = entry.value;
+                  return pw.TableRow(
+                    decoration: i.isOdd ? pw.BoxDecoration(color: subtle) : null,
+                    children: [
+                      cell('${i + 1}', alignment: pw.Alignment.center),
+                      cell(p.name),
+                      cell(
+                        '${p.count}x',
+                        alignment: pw.Alignment.centerRight,
+                      ),
+                      cell(
+                        formatRupiah(p.revenue),
+                        style: tdBoldStyle,
+                        alignment: pw.Alignment.centerRight,
+                      ),
+                    ],
+                  );
+                }),
+            ],
+          ),
+          pw.SizedBox(height: 11 * scale),
+
+          // 4. Daftar Transaksi (Table)
           pw.Text(
-            'Daftar Transaksi (${data.transactions.length})',
-            style: pw.TextStyle(
-              fontSize: 10.5,
-              fontWeight: pw.FontWeight.bold,
-              color: dark,
-            ),
+            '4. Daftar Transaksi (${data.transactions.length})',
+            style: sectionTitleStyle,
           ),
-          pw.SizedBox(height: 6),
-
-          if (data.transactions.isEmpty)
-            pw.Container(
-              padding: const pw.EdgeInsets.all(16),
-              alignment: pw.Alignment.center,
-              decoration: pw.BoxDecoration(
-                color: subtle,
-                borderRadius: const pw.BorderRadius.all(pw.Radius.circular(6)),
-                border: pw.Border.all(color: border),
+          pw.SizedBox(height: 4 * scale),
+          pw.Table(
+            border: pw.TableBorder.all(color: border, width: 0.6),
+            columnWidths: const {
+              0: pw.FixedColumnWidth(22),
+              1: pw.FlexColumnWidth(2.3),
+              2: pw.FixedColumnWidth(36),
+              3: pw.FlexColumnWidth(2.0),
+              4: pw.FlexColumnWidth(1.8),
+              5: pw.FlexColumnWidth(1.6),
+              6: pw.FixedColumnWidth(40),
+              7: pw.FlexColumnWidth(1.8),
+            },
+            children: [
+              pw.TableRow(
+                decoration: pw.BoxDecoration(color: primary),
+                children: [
+                  cell(
+                    'No',
+                    style: thStyle.copyWith(color: PdfColors.white),
+                    alignment: pw.Alignment.center,
+                  ),
+                  cell(
+                    'No. Invoice',
+                    style: thStyle.copyWith(color: PdfColors.white),
+                  ),
+                  cell(
+                    'Waktu',
+                    style: thStyle.copyWith(color: PdfColors.white),
+                    alignment: pw.Alignment.center,
+                  ),
+                  cell(
+                    'Pelanggan',
+                    style: thStyle.copyWith(color: PdfColors.white),
+                  ),
+                  cell(
+                    'Kasir',
+                    style: thStyle.copyWith(color: PdfColors.white),
+                  ),
+                  cell(
+                    'Metode',
+                    style: thStyle.copyWith(color: PdfColors.white),
+                  ),
+                  cell(
+                    'Status',
+                    style: thStyle.copyWith(color: PdfColors.white),
+                    alignment: pw.Alignment.center,
+                  ),
+                  cell(
+                    'Total',
+                    style: thStyle.copyWith(color: PdfColors.white),
+                    alignment: pw.Alignment.centerRight,
+                  ),
+                ],
               ),
-              child: pw.Text(
-                'Tidak ada transaksi pada tanggal ini.',
-                style: pw.TextStyle(fontSize: 9.5, color: muted),
-              ),
-            )
-          else
-            pw.TableHelper.fromTextArray(
-              headerStyle: pw.TextStyle(
-                fontSize: 8.5,
-                fontWeight: pw.FontWeight.bold,
-                color: PdfColors.white,
-              ),
-              headerDecoration: pw.BoxDecoration(color: primary),
-              cellStyle: const pw.TextStyle(fontSize: 8),
-              cellPadding: const pw.EdgeInsets.symmetric(
-                horizontal: 6,
-                vertical: 5,
-              ),
-              oddRowDecoration: pw.BoxDecoration(color: subtle),
-              border: pw.TableBorder.all(color: border, width: 0.5),
-              headers: const [
-                'Invoice',
-                'Waktu',
-                'Pelanggan',
-                'Kasir',
-                'Metode',
-                'Status',
-                'Total',
+              if (data.transactions.isEmpty)
+                pw.TableRow(
+                  children: [
+                    cell('-', alignment: pw.Alignment.center),
+                    cell('Tidak ada transaksi pada tanggal ini'),
+                    cell('-', alignment: pw.Alignment.center),
+                    cell('-'),
+                    cell('-'),
+                    cell('-'),
+                    cell('-', alignment: pw.Alignment.center),
+                    cell(formatRupiah(0), alignment: pw.Alignment.centerRight),
+                  ],
+                )
+              else ...[
+                ...data.transactions.asMap().entries.map((entry) {
+                  final i = entry.key;
+                  final t = entry.value;
+                  final status = t.isCancelled
+                      ? 'Batal'
+                      : (t.isUnsynced ? 'Offline' : 'Lunas');
+                  return pw.TableRow(
+                    decoration: i.isOdd ? pw.BoxDecoration(color: subtle) : null,
+                    children: [
+                      cell('${i + 1}', alignment: pw.Alignment.center),
+                      cell(t.id),
+                      cell(
+                        formatTimeId(t.timestamp),
+                        alignment: pw.Alignment.center,
+                      ),
+                      cell(t.customerName),
+                      cell(t.cashierName),
+                      cell(t.paymentMethodName),
+                      cell(status, alignment: pw.Alignment.center),
+                      cell(
+                        formatRupiah(t.total),
+                        style: tdBoldStyle,
+                        alignment: pw.Alignment.centerRight,
+                      ),
+                    ],
+                  );
+                }),
+                pw.TableRow(
+                  decoration: pw.BoxDecoration(color: headerBg),
+                  children: [
+                    cell(''),
+                    cell('TOTAL', style: tdBoldStyle),
+                    cell(''),
+                    cell(''),
+                    cell(''),
+                    cell(''),
+                    cell(
+                      '${data.totalTransactions}',
+                      style: tdBoldStyle,
+                      alignment: pw.Alignment.center,
+                    ),
+                    cell(
+                      formatRupiah(data.totalRevenue),
+                      style: tdBoldStyle,
+                      alignment: pw.Alignment.centerRight,
+                    ),
+                  ],
+                ),
               ],
-              data: data.transactions.map((t) {
-                final status = t.isCancelled
-                    ? 'Batal'
-                    : (t.isUnsynced ? 'Offline' : 'Lunas');
-                return [
-                  t.id,
-                  formatTimeId(t.timestamp),
-                  t.customerName,
-                  t.cashierName,
-                  t.paymentMethodName,
-                  status,
-                  formatRupiah(t.total),
-                ];
-              }).toList(),
-              cellAlignments: {
-                0: pw.Alignment.centerLeft,
-                1: pw.Alignment.center,
-                2: pw.Alignment.centerLeft,
-                3: pw.Alignment.centerLeft,
-                4: pw.Alignment.centerLeft,
-                5: pw.Alignment.center,
-                6: pw.Alignment.centerRight,
-              },
-            ),
+            ],
+          ),
         ],
+      ),
+    );
+
+    return doc.save();
+  }
+
+  /// Compact thermal receipt-style Daily Report PDF (58mm / 80mm).
+  static Future<Uint8List> _buildThermalReportPdfBytes(
+    DailyReportExportData data,
+    ReportPrintOptions options,
+  ) async {
+    final fonts = await _loadMonoFonts();
+    final is58 = options.paperType == ReportPaperType.thermal58;
+    final pageFormat = options.toPdfPageFormat(
+      transactionCount: data.transactions.length,
+    );
+    final baseSize = is58 ? 7.2 : 8.4;
+    final titleSize = is58 ? 9.5 : 10.8;
+    final sep = '-' * (is58 ? 28 : 38);
+
+    final mono = pw.TextStyle(font: fonts.regular, fontSize: baseSize);
+    final monoBold = pw.TextStyle(font: fonts.bold, fontSize: baseSize);
+    final title = pw.TextStyle(font: fonts.bold, fontSize: titleSize);
+
+    pw.Widget kv(String left, String right, {bool bold = false}) {
+      final st = bold ? monoBold : mono;
+      return pw.Padding(
+        padding: const pw.EdgeInsets.symmetric(vertical: 1),
+        child: pw.Row(
+          mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+          children: [
+            pw.Text(left, style: st),
+            pw.SizedBox(width: 4),
+            pw.Expanded(
+              child: pw.Text(right, textAlign: pw.TextAlign.right, style: st),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final doc = pw.Document(
+      title: 'Laporan Harian ${data.isoDate}',
+      author: 'Sayur Segar POS',
+      theme: pw.ThemeData.withFont(base: fonts.regular, bold: fonts.bold),
+    );
+
+    doc.addPage(
+      pw.Page(
+        pageFormat: pageFormat,
+        build: (_) => pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+          mainAxisSize: pw.MainAxisSize.min,
+          children: [
+            pw.Text(
+              'LAPORAN HARIAN KASIR',
+              textAlign: pw.TextAlign.center,
+              style: title,
+            ),
+            pw.Text(
+              data.kiosName,
+              textAlign: pw.TextAlign.center,
+              style: monoBold,
+            ),
+            pw.Text(
+              formatFullDateId(data.date),
+              textAlign: pw.TextAlign.center,
+              style: mono,
+            ),
+            pw.Text(sep, textAlign: pw.TextAlign.center, style: mono),
+            kv('Kasir', data.cashierFilterLabel),
+            kv('Transaksi', '${data.totalTransactions} struk'),
+            kv('Total Omzet', formatRupiah(data.totalRevenue), bold: true),
+            if (data.totalDiscount > 0)
+              kv('Total Diskon', '-${formatRupiah(data.totalDiscount)}'),
+            kv('Tunai', formatRupiah(data.cashTotal)),
+            kv('Non-Tunai', formatRupiah(data.nonCashTotal)),
+            pw.Text(sep, textAlign: pw.TextAlign.center, style: mono),
+            pw.Text('METODE PEMBAYARAN', style: monoBold),
+            ...data.methodBreakdown.map(
+              (m) => kv(m.name, '${formatRupiah(m.amount)} (${m.pct}%)'),
+            ),
+            if (data.topProducts.isNotEmpty) ...[
+              pw.Text(sep, textAlign: pw.TextAlign.center, style: mono),
+              pw.Text('PRODUK TERLARIS', style: monoBold),
+              ...data.topProducts.take(5).map(
+                    (p) => kv('${p.name} (${p.count}x)', formatRupiah(p.revenue)),
+                  ),
+            ],
+            pw.Text(sep, textAlign: pw.TextAlign.center, style: mono),
+            pw.Text('TRANSAKSI (${data.transactions.length})', style: monoBold),
+            ...data.transactions.map(
+              (t) => pw.Padding(
+                padding: const pw.EdgeInsets.only(bottom: 2),
+                child: pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+                  children: [
+                    kv('${formatTimeId(t.timestamp)} ${t.id}', formatRupiah(t.total)),
+                    pw.Text(
+                      '${t.customerName} | ${t.paymentMethodName}',
+                      style: mono,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            pw.Text(sep, textAlign: pw.TextAlign.center, style: mono),
+            pw.Text(
+              'Cetak: ${formatReceiptDate(DateTime.now())}',
+              textAlign: pw.TextAlign.center,
+              style: mono,
+            ),
+          ],
+        ),
       ),
     );
 
@@ -651,9 +1072,10 @@ class DailyReportExporter {
 
   static Future<String> exportPdfToFile(
     DailyReportExportData data, {
+    ReportPrintOptions options = const ReportPrintOptions(),
     Directory? customDir,
   }) async {
-    final bytes = await buildPdfBytes(data);
+    final bytes = await buildPdfBytes(data, options: options);
     final dir = await _resolveExportDir(customDir: customDir);
     if (!await dir.exists()) await dir.create(recursive: true);
     final path = '${dir.path}${Platform.pathSeparator}${data.baseFileName}.pdf';
@@ -661,10 +1083,19 @@ class DailyReportExporter {
     return path;
   }
 
-  static Future<void> printReport(DailyReportExportData data) async {
+  static Future<void> printReport(
+    DailyReportExportData data, {
+    ReportPrintOptions options = const ReportPrintOptions(),
+  }) async {
+    final pdfBytes = await buildPdfBytes(data, options: options);
+    final fmt = options.toPdfPageFormat(
+      transactionCount: data.transactions.length,
+    );
     await Printing.layoutPdf(
       name: data.baseFileName,
-      onLayout: (_) => buildPdfBytes(data),
+      format: fmt,
+      dynamicLayout: false,
+      onLayout: (_) async => pdfBytes,
     );
   }
 

@@ -43,6 +43,7 @@ class _CatalogSectionState extends State<CatalogSection> {
       SmoothDesktopScrollController();
   int _lastCols = 5;
   int _lastSelectedIndex = -1;
+  int _catStartIndex = 0;
 
   @override
   void initState() {
@@ -65,6 +66,27 @@ class _CatalogSectionState extends State<CatalogSection> {
     widget.controller.removeListener(_onControllerChanged);
     _gridScrollCtrl.dispose();
     super.dispose();
+  }
+
+  double _measureCategoryPillWidth(String label, int count, TextDirection dir) {
+    final labelPainter = TextPainter(
+      text: TextSpan(
+        text: label,
+        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+      ),
+      textDirection: dir,
+      maxLines: 1,
+    )..layout();
+    final countPainter = TextPainter(
+      text: TextSpan(
+        text: '$count',
+        style: PosTheme.numStyle(fontSize: 11, fontWeight: FontWeight.w700),
+      ),
+      textDirection: dir,
+      maxLines: 1,
+    )..layout();
+    // 13*2 pill padding + 6 gap + 6*2 badge padding + 2 border + 4 safety buffer
+    return labelPainter.width + countPainter.width + 50.0;
   }
 
   void _onControllerChanged() {
@@ -134,27 +156,135 @@ class _CatalogSectionState extends State<CatalogSection> {
           ),
           const SizedBox(height: 14),
 
-          // Category Tabs + Meta Toolbar
+          // Category Tabs (click-stepped with < and > buttons when overflowing, no drag-scroll) + Meta Toolbar
           Row(
             children: [
               Expanded(
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: kCategories.map((cat) {
-                      final active = controller.activeCategory == cat.id;
-                      final count = controller.countForCategory(cat.id);
-                      return Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: _CategoryPill(
-                          label: cat.label,
-                          count: count,
-                          active: active,
-                          onTap: () => controller.setCategory(cat.id),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final dir = Directionality.of(context);
+                    const gap = 8.0;
+                    const arrowSpace = 30.0 + 6.0; // button width + gap
+                    final widths = [
+                      for (final cat in kCategories)
+                        _measureCategoryPillWidth(
+                          cat.label,
+                          controller.countForCategory(cat.id),
+                          dir,
                         ),
+                    ];
+                    final totalWidth = widths.fold<double>(
+                          0,
+                          (sum, w) => sum + w,
+                        ) +
+                        gap * (kCategories.length - 1);
+                    final needsArrows = totalWidth > constraints.maxWidth;
+
+                    if (!needsArrows) {
+                      return Row(
+                        children: [
+                          for (var i = 0; i < kCategories.length; i++) ...[
+                            if (i > 0) const SizedBox(width: gap),
+                            _CategoryPill(
+                              label: kCategories[i].label,
+                              count: controller.countForCategory(
+                                kCategories[i].id,
+                              ),
+                              active:
+                                  controller.activeCategory == kCategories[i].id,
+                              onTap: () =>
+                                  controller.setCategory(kCategories[i].id),
+                            ),
+                          ],
+                        ],
                       );
-                    }).toList(),
-                  ),
+                    }
+
+                    final innerWidth =
+                        (constraints.maxWidth - (arrowSpace * 2)).clamp(
+                      80.0,
+                      double.infinity,
+                    );
+
+                    // Compute max valid start index so the trailing page stays filled
+                    int maxStart = kCategories.length - 1;
+                    double tailUsed = 0;
+                    for (var i = kCategories.length - 1; i >= 0; i--) {
+                      final needed = widths[i] + (tailUsed > 0 ? gap : 0);
+                      if (tailUsed + needed <= innerWidth) {
+                        tailUsed += needed;
+                        maxStart = i;
+                      } else {
+                        break;
+                      }
+                    }
+
+                    final start = _catStartIndex.clamp(0, maxStart);
+                    final visibleIndices = <int>[];
+                    double used = 0;
+                    for (var i = start; i < kCategories.length; i++) {
+                      final needed = widths[i] + (visibleIndices.isEmpty ? 0 : gap);
+                      if (visibleIndices.isEmpty || used + needed <= innerWidth) {
+                        visibleIndices.add(i);
+                        used += needed;
+                      } else {
+                        break;
+                      }
+                    }
+
+                    final canPrev = start > 0;
+                    final canNext = visibleIndices.isNotEmpty &&
+                        visibleIndices.last < kCategories.length - 1;
+
+                    return Row(
+                      children: [
+                        _CategoryScrollArrow(
+                          key: const ValueKey('btn_cat_scroll_left'),
+                          icon: Icons.chevron_left_rounded,
+                          tooltip: 'Kategori sebelumnya',
+                          enabled: canPrev,
+                          onTap: () => setState(
+                            () => _catStartIndex = (start - 1).clamp(0, maxStart),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: ClipRect(
+                            child: Row(
+                              children: [
+                                for (var j = 0;
+                                    j < visibleIndices.length;
+                                    j++) ...[
+                                  if (j > 0) const SizedBox(width: gap),
+                                  _CategoryPill(
+                                    label: kCategories[visibleIndices[j]].label,
+                                    count: controller.countForCategory(
+                                      kCategories[visibleIndices[j]].id,
+                                    ),
+                                    active: controller.activeCategory ==
+                                        kCategories[visibleIndices[j]].id,
+                                    onTap: () => controller.setCategory(
+                                      kCategories[visibleIndices[j]].id,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        _CategoryScrollArrow(
+                          key: const ValueKey('btn_cat_scroll_right'),
+                          icon: Icons.chevron_right_rounded,
+                          tooltip: 'Kategori berikutnya',
+                          enabled: canNext,
+                          onTap: () => setState(
+                            () => _catStartIndex = (start + 1).clamp(0, maxStart),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
                 ),
               ),
               const SizedBox(width: 12),
@@ -166,10 +296,15 @@ class _CatalogSectionState extends State<CatalogSection> {
                   color: PosColors.textSecondary,
                 ),
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: 10),
               _WeightedToggle(
                 value: controller.weightedOnly,
                 onChanged: controller.setWeightedOnly,
+              ),
+              const SizedBox(width: 8),
+              _CatalogRefreshButton(
+                isLoading: controller.isSyncing,
+                onTap: () => controller.refreshKasirDataNow(),
               ),
             ],
           ),
@@ -386,6 +521,138 @@ class _WeightedToggle extends StatelessWidget {
                 ),
               ],
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CategoryScrollArrow extends StatefulWidget {
+  final IconData icon;
+  final String tooltip;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  const _CategoryScrollArrow({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    this.enabled = true,
+    required this.onTap,
+  });
+
+  @override
+  State<_CategoryScrollArrow> createState() => _CategoryScrollArrowState();
+}
+
+class _CategoryScrollArrowState extends State<_CategoryScrollArrow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = widget.enabled;
+    final activeHover = enabled && _hovered;
+
+    return Tooltip(
+      message: widget.tooltip,
+      child: MouseRegion(
+        cursor:
+            enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: enabled ? widget.onTap : null,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            width: 30,
+            height: 30,
+            decoration: BoxDecoration(
+              color: !enabled
+                  ? PosColors.surfaceSubtle
+                  : (activeHover ? PosColors.primarySoft : PosColors.surface),
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: !enabled
+                    ? PosColors.border
+                    : (activeHover
+                        ? PosColors.primary
+                        : PosColors.borderStrong),
+              ),
+              boxShadow: enabled ? PosTheme.shadowSm : null,
+            ),
+            alignment: Alignment.center,
+            child: Icon(
+              widget.icon,
+              size: 18,
+              color: !enabled
+                  ? PosColors.textMuted.withValues(alpha: 0.45)
+                  : (activeHover ? PosColors.primary : PosColors.text),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CatalogRefreshButton extends StatefulWidget {
+  final bool isLoading;
+  final VoidCallback onTap;
+
+  const _CatalogRefreshButton({
+    required this.isLoading,
+    required this.onTap,
+  });
+
+  @override
+  State<_CatalogRefreshButton> createState() => _CatalogRefreshButtonState();
+}
+
+class _CatalogRefreshButtonState extends State<_CatalogRefreshButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: 'Segarkan katalog, harga & stok kios terbaru dari server',
+      child: MouseRegion(
+        cursor: widget.isLoading
+            ? SystemMouseCursors.basic
+            : SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          key: const ValueKey('btn_pos_refresh'),
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.isLoading ? null : widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: _hovered ? PosColors.primary : PosColors.primarySoft,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: _hovered ? PosColors.primary : PosColors.primaryBorder,
+              ),
+            ),
+            alignment: Alignment.center,
+            child: widget.isLoading
+                ? SizedBox(
+                    width: 15,
+                    height: 15,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: _hovered ? Colors.white : PosColors.primary,
+                    ),
+                  )
+                : Icon(
+                    Icons.refresh_rounded,
+                    size: 18,
+                    color: _hovered ? Colors.white : PosColors.primary,
+                  ),
           ),
         ),
       ),

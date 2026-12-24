@@ -19,6 +19,7 @@ import '../widgets/modals/kios_picker_modal.dart';
 import '../widgets/modals/modal_shell.dart';
 import '../widgets/modals/opname_modal.dart';
 import '../widgets/modals/payment_modal.dart';
+import '../widgets/modals/printer_settings_modal.dart';
 import '../widgets/modals/product_form_modal.dart';
 import '../widgets/modals/receipt_modal.dart';
 import '../widgets/modals/return_cancel_modal.dart';
@@ -249,7 +250,15 @@ class _PosScreenState extends State<PosScreen> {
       hw,
       typing: typing,
     )) {
-      _openKiosPickerModal();
+      if (_controller.canSwitchKios) {
+        _openKiosPickerModal();
+      } else {
+        _controller.showToast(
+          _controller.isUnassignedLocation
+              ? _controller.unassignedLocationMessage
+              : 'Kios terkunci sesuai penempatan akun Anda',
+        );
+      }
       return true;
     }
     if (_matchesAction(
@@ -647,11 +656,11 @@ class _PosScreenState extends State<PosScreen> {
       context: context,
       builder: (ctx) => ReceiptModal(
         transaction: trx,
-        onSimulatePrint: () {
-          _controller.showToast(
-            'Simulasi cetak struk ${trx.id} dikirim ke printer thermal',
-          );
+        printerSettings: _controller.printerSettings,
+        onSimulatePrint: () async {
+          await _controller.printReceiptAsync(trx);
         },
+        onOpenPrinterSettings: _openPrinterSettingsModal,
         onReturnOrCancel: canAct
             ? () {
                 Navigator.of(ctx).pop();
@@ -659,6 +668,13 @@ class _PosScreenState extends State<PosScreen> {
               }
             : null,
       ),
+    );
+  }
+
+  void _openPrinterSettingsModal() {
+    showPosModal<void>(
+      context: context,
+      builder: (_) => PrinterSettingsModal(controller: _controller),
     );
   }
 
@@ -767,6 +783,14 @@ class _PosScreenState extends State<PosScreen> {
   }
 
   void _openKiosPickerModal() {
+    if (!_controller.canSwitchKios) {
+      _controller.showToast(
+        _controller.isUnassignedLocation
+            ? _controller.unassignedLocationMessage
+            : 'Kios terkunci sesuai penempatan akun Anda',
+      );
+      return;
+    }
     showPosModal<void>(
       context: context,
       builder: (_) => KiosPickerModal(controller: _controller),
@@ -1026,6 +1050,7 @@ class _PosScreenState extends State<PosScreen> {
                               ),
                               onSelectPage: _controller.setPage,
                               onOpenScanner: _openScannerModal,
+                              onOpenPrinterSettings: _openPrinterSettingsModal,
                               onOpenShortcuts: _openShortcutsModal,
                               onOpenAccount: _openAccountModal,
                             ),
@@ -1052,6 +1077,75 @@ class _PosScreenState extends State<PosScreen> {
                                       minHeight: 2.5,
                                       backgroundColor: PosColors.primarySoft,
                                       color: PosColors.primary,
+                                    ),
+
+                                  // Unassigned Bound Location Banner (mirrors backend AppLayout.vue)
+                                  if (_controller.isUnassignedLocation)
+                                    Container(
+                                      key: const ValueKey(
+                                        'banner_unassigned_location',
+                                      ),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 18,
+                                        vertical: 9,
+                                      ),
+                                      decoration: const BoxDecoration(
+                                        color: PosColors.amberSoft,
+                                        border: Border(
+                                          bottom: BorderSide(
+                                            color: PosColors.amberBorder,
+                                          ),
+                                        ),
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          const Icon(
+                                            Icons.location_off_outlined,
+                                            size: 16,
+                                            color: PosColors.amber,
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: Text(
+                                              _controller
+                                                  .unassignedLocationMessage,
+                                              style: const TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w700,
+                                                color: PosColors.amber,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 10),
+                                          MouseRegion(
+                                            cursor: SystemMouseCursors.click,
+                                            child: GestureDetector(
+                                              onTap: () => _controller
+                                                  .refreshUserProfile(),
+                                              child: Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 10,
+                                                  vertical: 4,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: PosColors.amber,
+                                                  borderRadius:
+                                                      BorderRadius.circular(7),
+                                                ),
+                                                child: const Text(
+                                                  'Muat Ulang Akun',
+                                                  style: TextStyle(
+                                                    fontSize: 11.5,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: Colors.white,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
                                     ),
 
                                   // Offline-First Queue Banner

@@ -62,10 +62,11 @@ void main() {
       expect(find.byKey(const ValueKey('nav_warehouse_stock')), findsOneWidget);
       expect(find.byKey(const ValueKey('nav_daily_report')), findsOneWidget);
 
-      // Topbar has Kios pill, Account pill, Connection pill, and NO "+ Produk Baru"
+      // Topbar has Kios pill, Account pill, Connection pill, and NO "+ Produk Baru"; POS catalog has Refresh button
       expect(find.byKey(const ValueKey('btn_topbar_kios')), findsOneWidget);
       expect(find.byKey(const ValueKey('btn_topbar_account')), findsOneWidget);
       expect(find.byKey(const ValueKey('btn_connection_status')), findsOneWidget);
+      expect(find.byKey(const ValueKey('btn_pos_refresh')), findsOneWidget);
       expect(find.text('Produk Baru'), findsNothing);
 
       // Cart Panel hides Tax, Service & duplicate payment chips; shows Customer Picker + Note + Diskon
@@ -130,7 +131,17 @@ void main() {
       expect(find.text('Stok Gudang Pusat'), findsOneWidget);
       expect(find.text('Minta ke Kios'), findsWidgets);
 
-      // 7. Daily Report as Kasir -> calendar strip defaults to today, export buttons visible, clicking yesterday updates table
+      // 7. Open Printer Settings modal from sidebar (macOS & Windows), switch paper size & save
+      expect(find.byKey(const ValueKey('nav_printer')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('nav_printer')));
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.textContaining('Pengaturan Printer'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('paper_size_mm58')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.text('Simpan Pengaturan'));
+      await tester.pump(const Duration(milliseconds: 200));
+
+      // 8. Daily Report as Kasir -> calendar strip defaults to today, export buttons visible, print preview lets pick paper & margin
       await tester.tap(find.byKey(const ValueKey('nav_daily_report')));
       await tester.pump(const Duration(milliseconds: 200));
       expect(find.byKey(const ValueKey('btn_report_date_picker')), findsOneWidget);
@@ -139,6 +150,37 @@ void main() {
       expect(find.byKey(const ValueKey('btn_report_print')), findsOneWidget);
       expect(find.textContaining('Transaksi Hari Ini'), findsOneWidget);
       expect(find.byKey(const ValueKey('dropdown_report_cashier_filter')), findsNothing);
+
+      // Open Report Print Preview -> switch paper to F4 & margin to Lebar -> print
+      await tester.tap(find.byKey(const ValueKey('btn_report_print')));
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.byKey(const ValueKey('modal_report_print_preview')), findsOneWidget);
+      expect(find.text('Pratinjau Cetak Laporan Harian'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('report_paper_f4')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const ValueKey('report_margin_wide')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.textContaining('F4 / Folio'), findsWidgets);
+      await tester.tap(find.byKey(const ValueKey('btn_confirm_print_report')));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 150)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.byKey(const ValueKey('modal_report_print_preview')), findsNothing);
+
+      // Open Desktop Date Picker (NOT Android Material DatePicker) & pick 'Kemarin'
+      await tester.tap(find.byKey(const ValueKey('btn_report_date_picker')));
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.byKey(const ValueKey('modal_desktop_date_picker')), findsOneWidget);
+      expect(find.text('Select date'), findsNothing);
+      await tester.tap(find.text('Kemarin'));
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.byKey(const ValueKey('modal_desktop_date_picker')), findsNothing);
+      expect(find.textContaining('Transaksi Hari Ini'), findsNothing);
+
+      // Return to Today via top calendar strip chip
+      await tester.tap(find.text('Hari Ini'));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.textContaining('Transaksi Hari Ini'), findsOneWidget);
 
       // Click yesterday in the top calendar strip -> switches away from "Hari Ini" and shows yesterday's data
       final yest = DateTime.now().subtract(const Duration(days: 1));

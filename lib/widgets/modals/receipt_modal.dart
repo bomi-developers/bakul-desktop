@@ -5,21 +5,43 @@ import '../../theme/pos_theme.dart';
 import '../../utils/formatters.dart';
 import 'modal_shell.dart';
 
-class ReceiptModal extends StatelessWidget {
+class ReceiptModal extends StatefulWidget {
   final TransactionRecord transaction;
-  final VoidCallback onSimulatePrint;
+  final PrinterSettings printerSettings;
+  final Future<void> Function() onSimulatePrint;
+  final VoidCallback? onOpenPrinterSettings;
   final VoidCallback? onReturnOrCancel;
 
   const ReceiptModal({
     super.key,
     required this.transaction,
+    this.printerSettings = const PrinterSettings(),
     required this.onSimulatePrint,
+    this.onOpenPrinterSettings,
     this.onReturnOrCancel,
   });
 
   @override
+  State<ReceiptModal> createState() => _ReceiptModalState();
+}
+
+class _ReceiptModalState extends State<ReceiptModal> {
+  bool _printing = false;
+
+  Future<void> _handlePrint() async {
+    if (_printing) return;
+    setState(() => _printing = true);
+    try {
+      await widget.onSimulatePrint();
+    } finally {
+      if (mounted) setState(() => _printing = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final trx = transaction;
+    final trx = widget.transaction;
+    final printerSettings = widget.printerSettings;
     final mono = PosTheme.monoStyle(
       fontSize: 12,
       fontWeight: FontWeight.w500,
@@ -39,8 +61,8 @@ class ReceiptModal extends StatelessWidget {
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
         const SingleActivator(LogicalKeyboardKey.keyP, control: true):
-            onSimulatePrint,
-        const SingleActivator(LogicalKeyboardKey.keyP): onSimulatePrint,
+            _handlePrint,
+        const SingleActivator(LogicalKeyboardKey.keyP): _handlePrint,
         const SingleActivator(LogicalKeyboardKey.enter): () =>
             Navigator.of(context).pop(),
         const SingleActivator(LogicalKeyboardKey.space): () =>
@@ -87,11 +109,12 @@ class ReceiptModal extends StatelessWidget {
                     textAlign: TextAlign.center,
                     style: monoBold,
                   ),
-                  Text(
-                    'Retail Sembako & Sayur Segar',
-                    textAlign: TextAlign.center,
-                    style: monoSub,
-                  ),
+                  if (printerSettings.headerSubtitle.trim().isNotEmpty)
+                    Text(
+                      printerSettings.headerSubtitle.trim(),
+                      textAlign: TextAlign.center,
+                      style: monoSub,
+                    ),
 
                   const _DashedReceiptDivider(),
 
@@ -280,24 +303,26 @@ class ReceiptModal extends StatelessWidget {
 
                   const _DashedReceiptDivider(),
 
-                  Text(
-                    'Terima kasih sudah berbelanja!',
-                    textAlign: TextAlign.center,
-                    style: mono,
-                  ),
-                  Text(
-                    'Sayur segar setiap hari',
-                    textAlign: TextAlign.center,
-                    style: monoSub,
-                  ),
+                  if (printerSettings.footerLine1.trim().isNotEmpty)
+                    Text(
+                      printerSettings.footerLine1.trim(),
+                      textAlign: TextAlign.center,
+                      style: mono,
+                    ),
+                  if (printerSettings.footerLine2.trim().isNotEmpty)
+                    Text(
+                      printerSettings.footerLine2.trim(),
+                      textAlign: TextAlign.center,
+                      style: monoSub,
+                    ),
                 ],
               ),
             ),
           ),
           footerActions: [
-            if (onReturnOrCancel != null)
+            if (widget.onReturnOrCancel != null)
               OutlinedButton.icon(
-                onPressed: onReturnOrCancel,
+                onPressed: widget.onReturnOrCancel,
                 style: OutlinedButton.styleFrom(
                   backgroundColor: PosColors.dangerSoft,
                   foregroundColor: PosColors.danger,
@@ -317,10 +342,20 @@ class ReceiptModal extends StatelessWidget {
                   style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
                 ),
               ),
+            if (widget.onOpenPrinterSettings != null)
+              Tooltip(
+                message:
+                    'Pengaturan Printer (${printerSettings.activeReceiptPrinterLabel})',
+                child: PosSecondaryBtn(
+                  label: 'Printer',
+                  icon: Icons.settings_outlined,
+                  onTap: widget.onOpenPrinterSettings,
+                ),
+              ),
             PosSecondaryBtn(
-              label: 'Cetak Struk (P)',
+              label: _printing ? 'Mencetak...' : 'Cetak Struk (P)',
               icon: Icons.print_outlined,
-              onTap: onSimulatePrint,
+              onTap: _printing ? null : _handlePrint,
             ),
             PosPrimaryBtn(
               label: 'Transaksi Baru (Enter)',

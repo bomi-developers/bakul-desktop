@@ -24,10 +24,9 @@ class _KiosPickerModalState extends State<KiosPickerModal> {
   @override
   void initState() {
     super.initState();
+    final allowed = widget.controller.accessibleKiosList;
     _selectedId = widget.controller.activeKios?.id ??
-        (widget.controller.kiosList.isNotEmpty
-            ? widget.controller.kiosList.first.id
-            : '');
+        (allowed.isNotEmpty ? allowed.first.id : '');
   }
 
   Future<void> _reloadKios() async {
@@ -37,19 +36,21 @@ class _KiosPickerModalState extends State<KiosPickerModal> {
       successLabel: 'Daftar kios berhasil dimuat',
     );
     if (!mounted) return;
+    final allowed = widget.controller.accessibleKiosList;
     setState(() {
       _reloading = false;
-      if (_selectedId.isEmpty && widget.controller.kiosList.isNotEmpty) {
-        _selectedId = widget.controller.kiosList.first.id;
+      if (_selectedId.isEmpty && allowed.isNotEmpty) {
+        _selectedId = allowed.first.id;
       }
     });
   }
 
   void _confirm() {
-    if (widget.controller.kiosList.isEmpty) return;
-    final chosen = widget.controller.kiosList.firstWhere(
+    final allowed = widget.controller.accessibleKiosList;
+    if (allowed.isEmpty) return;
+    final chosen = allowed.firstWhere(
       (k) => k.id == _selectedId,
-      orElse: () => widget.controller.kiosList.first,
+      orElse: () => allowed.first,
     );
     widget.controller.selectKios(chosen);
     Navigator.of(context).pop(chosen);
@@ -58,6 +59,7 @@ class _KiosPickerModalState extends State<KiosPickerModal> {
   @override
   Widget build(BuildContext context) {
     final ctrl = widget.controller;
+    final allowedKios = ctrl.accessibleKiosList;
     final hasCartItems = ctrl.cart.isNotEmpty;
     final isChangingKios =
         ctrl.activeKios != null && ctrl.activeKios!.id != _selectedId;
@@ -107,7 +109,7 @@ class _KiosPickerModalState extends State<KiosPickerModal> {
                 ),
               ),
             ],
-            if (ctrl.kiosList.isEmpty)
+            if (allowedKios.isEmpty)
               Container(
                 padding: const EdgeInsets.all(20),
                 decoration: BoxDecoration(
@@ -148,7 +150,7 @@ class _KiosPickerModalState extends State<KiosPickerModal> {
                   ],
                 ),
               ),
-            ...ctrl.kiosList.map((kios) {
+            ...allowedKios.map((kios) {
               final selected = _selectedId == kios.id;
               final isCurrent = ctrl.activeKios?.id == kios.id;
               return Padding(
@@ -296,7 +298,7 @@ class _KiosPickerModalState extends State<KiosPickerModal> {
           PosPrimaryBtn(
             label: widget.mandatory ? 'Mulai Kasir di Kios Ini' : 'Gunakan Kios Ini',
             icon: Icons.check_circle_outline_rounded,
-            onTap: ctrl.kiosList.isEmpty ? null : _confirm,
+            onTap: allowedKios.isEmpty ? null : _confirm,
           ),
         ],
       ),

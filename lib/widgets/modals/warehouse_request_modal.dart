@@ -37,10 +37,9 @@ class _WarehouseRequestModalState extends State<WarehouseRequestModal> {
   @override
   void initState() {
     super.initState();
+    final allowedWarehouses = widget.controller.accessibleWarehouseList;
     _selectedWarehouseId = widget.controller.selectedWarehouse?.id ??
-        (widget.controller.warehouseList.isNotEmpty
-            ? widget.controller.warehouseList.first.id
-            : null);
+        (allowedWarehouses.isNotEmpty ? allowedWarehouses.first.id : null);
     if (widget.preselectedProduct != null) {
       final p = widget.preselectedProduct!;
       _selectedQty[p.id] = _recommendedQty(p);
@@ -204,7 +203,7 @@ class _WarehouseRequestModalState extends State<WarehouseRequestModal> {
           ),
           const SizedBox(height: 12),
 
-          if (widget.controller.warehouseList.isNotEmpty) ...[
+          if (widget.controller.accessibleWarehouseList.isNotEmpty) ...[
             Row(
               children: [
                 const Text(
@@ -235,7 +234,7 @@ class _WarehouseRequestModalState extends State<WarehouseRequestModal> {
                           fontWeight: FontWeight.w600,
                           color: PosColors.text,
                         ),
-                        items: widget.controller.warehouseList
+                        items: widget.controller.accessibleWarehouseList
                             .map(
                               (w) => DropdownMenuItem(
                                 value: w.id,
@@ -243,8 +242,9 @@ class _WarehouseRequestModalState extends State<WarehouseRequestModal> {
                               ),
                             )
                             .toList(),
-                        onChanged: (v) =>
-                            setState(() => _selectedWarehouseId = v),
+                        onChanged: widget.controller.canSwitchWarehouse
+                            ? (v) => setState(() => _selectedWarehouseId = v)
+                            : null,
                       ),
                     ),
                   ),

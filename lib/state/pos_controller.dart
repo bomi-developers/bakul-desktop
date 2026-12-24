@@ -9,7 +9,9 @@ import '../repositories/api_pos_repository.dart';
 import '../repositories/mock_pos_repository.dart';
 import '../repositories/pos_repository.dart';
 import '../services/api_exception.dart';
+import '../services/daily_report_exporter.dart';
 import '../services/local_storage.dart';
+import '../services/printer_service.dart';
 import '../services/sync_engine.dart';
 import '../utils/formatters.dart';
 
@@ -19,11 +21,13 @@ class LoginAttemptResult {
   final bool success;
   final bool blockedByRole;
   final String? errorMessage;
+  final int? retryAfterSeconds;
 
   const LoginAttemptResult({
     required this.success,
     this.blockedByRole = false,
     this.errorMessage,
+    this.retryAfterSeconds,
   });
 }
 
@@ -135,6 +139,45 @@ class PosController extends ChangeNotifier {
         if (repository.isDemoMode) {
           _products = productsForKios(initialKios.id);
         }
+      } else if (initialUser.isUnassignedLocation) {
+        _activeKios = null;
+        _needsKiosSelection = false;
+      } else if (initialUser.isBoundToKios &&
+          initialUser.boundLocationId != null) {
+        final boundId = initialUser.boundLocationId!;
+        _activeKios = _kiosList.firstWhere(
+          (k) => k.id == boundId,
+          orElse: () => KiosLocation(
+            id: boundId,
+            code: 'KIOS-${boundId.padLeft(2, '0')}',
+            name: initialUser.boundLocationName ?? 'Kios Aktif',
+            address: '-',
+            phone: '-',
+          ),
+        );
+        _needsKiosSelection = false;
+        if (repository.isDemoMode) {
+          _products = productsForKios(_activeKios!.id);
+        }
+      } else if (initialUser.isBoundToGudang &&
+          initialUser.boundLocationId != null) {
+        final boundId = initialUser.boundLocationId!;
+        _selectedWarehouse = _warehouseList.firstWhere(
+          (w) => w.id == boundId,
+          orElse: () => WarehouseLocation(
+            id: boundId,
+            name: initialUser.boundLocationName ?? 'Gudang Aktif',
+            address: '-',
+          ),
+        );
+        _activeKios = KiosLocation(
+          id: _selectedWarehouse!.id,
+          code: 'GDG-${boundId.padLeft(2, '0')}',
+          name: _selectedWarehouse!.name,
+          address: _selectedWarehouse!.address,
+          phone: '-',
+        );
+        _needsKiosSelection = false;
       } else {
         _needsKiosSelection = true;
       }
@@ -190,6 +233,7 @@ class PosController extends ChangeNotifier {
   List<CashExpenseRecord> _cashExpenses = [];
   List<OpnameRecord> _opnameHistory = [];
   List<RecentLoginAccount> _recentLogins = [];
+  PrinterSettings _printerSettings = const PrinterSettings();
   ShiftRecord? _activeShift;
   WarehouseLocation? _selectedWarehouse;
   Map<String, double> _warehouseStockMap = {};
@@ -264,6 +308,7 @@ class PosController extends ChangeNotifier {
       }
 
       _recentLogins = await storage.loadRecentLogins();
+      _printerSettings = await storage.loadPrinterSettings();
 
       if (!repository.isDemoMode) {
         final cachedKios = await storage.loadKiosList();
@@ -304,6 +349,9 @@ class PosController extends ChangeNotifier {
           _activeKios = session.activeKios;
           _needsKiosSelection = session.activeKios == null;
 
+          // Enforce user's bound kios/gudang ID from backend AkunDto immediately
+          await _applyUserLocationBinding(session.user!, persist: false);
+
           if (_activeKios != null) {
             final cachedProducts =
                 await storage.loadProductsForKios(_activeKios!.id);
@@ -342,7 +390,7 @@ class PosController extends ChangeNotifier {
     try {
       final freshUser = await repository.fetchMe();
       if (_disposed) return;
-      _currentUser = freshUser;
+      final locationChanged = await _syncBoundUserProfile(freshUser);
       _connectionStatus = ConnectionStatus.online;
       if (_authToken != null) {
         await storage.saveSession(
@@ -353,13 +401,14 @@ class PosController extends ChangeNotifier {
       }
       notifyListeners();
 
-      // Flush offline queue first, then refresh master data if stale or empty
+      // Flush offline queue first, then refresh master data if stale, empty, or bound location changed
       if (syncEngine.pendingCount > 0 ||
           syncEngine.pendingCustomers.isNotEmpty ||
           syncEngine.pendingRequests.isNotEmpty) {
         await syncEngine.flushQueue();
       }
-      if (_products.isEmpty ||
+      if (locationChanged ||
+          _products.isEmpty ||
           _kiosList.isEmpty ||
           syncEngine.isMasterDataStale()) {
         await syncEngine.refreshMasterData(silent: true);
@@ -381,6 +430,142 @@ class PosController extends ChangeNotifier {
     }
   }
 
+  /// Refreshes the logged-in user's profile (`GET /auth/me`) so changes to assigned
+  /// Kios/Gudang or permissions made by admin on the web take effect immediately.
+  Future<bool> refreshUserProfile({bool showFeedback = true}) async {
+    if (_disposed || _currentUser == null) return false;
+    try {
+      final freshUser = await repository.fetchMe();
+      if (_disposed) return false;
+      final locationChanged = await _syncBoundUserProfile(freshUser);
+      _connectionStatus = ConnectionStatus.online;
+      if (_authToken != null) {
+        await storage.saveSession(
+          token: _authToken!,
+          user: freshUser,
+          activeKios: _activeKios,
+        );
+      }
+      notifyListeners();
+      if (locationChanged && !repository.isDemoMode) {
+        unawaited(syncEngine.refreshMasterData(silent: true));
+        unawaited(refreshActiveShift());
+        unawaited(refreshWarehouseRequests());
+        if (_selectedWarehouse != null) {
+          unawaited(refreshWarehouseStock());
+        }
+      }
+      if (showFeedback) {
+        if (freshUser.isUnassignedLocation) {
+          showToast(unassignedLocationMessage, isError: true);
+        } else if (freshUser.boundLocationName != null) {
+          showToast(
+            'Profil diperbarui — Penempatan: ${freshUser.boundLocationName}',
+          );
+        } else {
+          showToast('Profil akun berhasil diperbarui');
+        }
+      }
+      return true;
+    } on ApiException catch (e) {
+      if (e.isUnauthorized) {
+        triggerSessionExpired();
+      } else if (showFeedback) {
+        showToast(e.detailedMessage, isError: true);
+      }
+      return false;
+    }
+  }
+
+  Future<bool> _syncBoundUserProfile(EmployeeUser freshUser) async {
+    final prevKiosId = _activeKios?.id;
+    final prevWarehouseId = _selectedWarehouse?.id;
+    _currentUser = freshUser;
+    await _applyUserLocationBinding(freshUser, persist: true);
+    final changed =
+        prevKiosId != _activeKios?.id || prevWarehouseId != _selectedWarehouse?.id;
+    if (changed) {
+      resetCurrentCart(silent: true);
+      syncEngine.updateContext(
+        isAuthenticated: isAuthenticated,
+        activeKiosId: _activeKios?.id,
+        knownMethods: _paymentMethods,
+      );
+    }
+    return changed;
+  }
+
+  /// Aligns `_activeKios` and `_selectedWarehouse` with backend user location binding:
+  /// - Kasir (`role.tipe_lokasi == 'kios'`): auto-locks `_activeKios` to `user.lokasi.id`.
+  /// - Gudang (`role.tipe_lokasi == 'gudang'`): auto-locks `_selectedWarehouse` (and active location) to `user.lokasi.id`.
+  /// - Unassigned (`role.tipe_lokasi != null && lokasi == null`): clears active location and blocks picking.
+  /// - Unbound (Admin / Super Admin): freely picks Kios and Warehouse.
+  Future<void> _applyUserLocationBinding(
+    EmployeeUser user, {
+    bool persist = true,
+  }) async {
+    if (user.isUnassignedLocation) {
+      _activeKios = null;
+      _needsKiosSelection = false;
+      if (user.isBoundToGudang) {
+        _selectedWarehouse = null;
+      }
+      if (persist) await storage.saveActiveKios(null);
+      return;
+    }
+
+    if (user.isBoundToKios && user.boundLocationId != null) {
+      final boundId = user.boundLocationId!;
+      final boundKios = _kiosList.firstWhere(
+        (k) => k.id == boundId,
+        orElse: () => KiosLocation(
+          id: boundId,
+          code: 'KIOS-${boundId.padLeft(2, '0')}',
+          name: user.boundLocationName ?? 'Kios Aktif',
+          address: '-',
+          phone: '-',
+        ),
+      );
+      _activeKios = boundKios;
+      _needsKiosSelection = false;
+      if (persist) await storage.saveActiveKios(boundKios);
+      if (repository.isDemoMode) {
+        _products = syncEngine.applyPendingStockDeductions(
+          productsForKios(boundKios.id),
+          boundKios.id,
+        );
+      }
+      return;
+    }
+
+    if (user.isBoundToGudang && user.boundLocationId != null) {
+      final boundId = user.boundLocationId!;
+      final boundWh = _warehouseList.firstWhere(
+        (w) => w.id == boundId,
+        orElse: () => WarehouseLocation(
+          id: boundId,
+          name: user.boundLocationName ?? 'Gudang Aktif',
+          address: '-',
+        ),
+      );
+      _selectedWarehouse = boundWh;
+      final boundAsLocation = KiosLocation(
+        id: boundWh.id,
+        code: 'GDG-${boundId.padLeft(2, '0')}',
+        name: boundWh.name,
+        address: boundWh.address,
+        phone: '-',
+      );
+      _activeKios = boundAsLocation;
+      _needsKiosSelection = false;
+      if (persist) await storage.saveActiveKios(boundAsLocation);
+      return;
+    }
+
+    // Unbound account (Admin / Super Admin)
+    _needsKiosSelection = _activeKios == null;
+  }
+
   // ==================== SYNC ENGINE CALLBACKS ====================
 
   void _handleMasterDataRefreshed(MasterDataSnapshot snapshot) {
@@ -389,12 +574,30 @@ class PosController extends ChangeNotifier {
       _kiosList = List<KiosLocation>.from(snapshot.kiosList);
       if (_activeKios != null) {
         final match = _kiosList.where((k) => k.id == _activeKios!.id);
-        if (match.isNotEmpty) _activeKios = match.first;
+        if (match.isNotEmpty) {
+          _activeKios = match.first;
+          unawaited(storage.saveActiveKios(_activeKios));
+        }
       }
     }
     if (snapshot.warehouseList.isNotEmpty) {
       _warehouseList = List<WarehouseLocation>.from(snapshot.warehouseList);
-      _selectedWarehouse ??= _warehouseList.first;
+      if (isBoundToGudang && currentUser?.boundLocationId != null) {
+        final match = _warehouseList.where(
+          (w) => w.id == currentUser!.boundLocationId,
+        );
+        if (match.isNotEmpty) {
+          _selectedWarehouse = match.first;
+        }
+      } else if (_selectedWarehouse != null) {
+        final match = _warehouseList.where(
+          (w) => w.id == _selectedWarehouse!.id,
+        );
+        _selectedWarehouse =
+            match.isNotEmpty ? match.first : _warehouseList.first;
+      } else {
+        _selectedWarehouse = _warehouseList.first;
+      }
     }
     if (snapshot.expenseCategories.isNotEmpty) {
       _expenseCategories = List<ExpenseCategory>.from(snapshot.expenseCategories);
@@ -519,17 +722,60 @@ class PosController extends ChangeNotifier {
   ShiftRecord? get activeShift => _activeShift;
   List<ShiftRecord> get shiftHistory => List.unmodifiable(_shiftHistory);
   List<RecentLoginAccount> get recentLogins => List.unmodifiable(_recentLogins);
+  PrinterSettings get printerSettings => _printerSettings;
   List<Customer> get customers => List.unmodifiable(_customers);
   List<PaymentMethodOption> get paymentMethods =>
       List.unmodifiable(_paymentMethods);
 
   // Permission & Shift/Location Guards
   bool get isSuperAdmin => currentUser?.isSuperAdmin ?? false;
+  bool get isBoundToKios => currentUser?.isBoundToKios ?? false;
+  bool get isBoundToGudang => currentUser?.isBoundToGudang ?? false;
+  bool get isUnassignedLocation => currentUser?.isUnassignedLocation ?? false;
   bool get canSwitchKios => !(currentUser?.isBoundToLocation ?? false);
+  bool get canSwitchWarehouse => !isBoundToGudang;
+
+  String get unassignedLocationMessage {
+    final locType = currentUser?.roleLocationType ?? 'lokasi';
+    return 'Akun Anda belum ditempatkan di $locType mana pun. Minta admin mengaturnya di menu User.';
+  }
+
+  /// Kios options allowed for this account (mirrors backend `useLokasi().kiosKerja`).
+  List<KiosLocation> get accessibleKiosList {
+    final user = currentUser;
+    if (user == null || !user.isBoundToLocation) return kiosList;
+    if (user.isUnassignedLocation || !user.isBoundToKios) return const [];
+    final matched =
+        _kiosList.where((k) => k.id == user.boundLocationId).toList();
+    if (matched.isNotEmpty) return List.unmodifiable(matched);
+    if (_activeKios != null && _activeKios!.id == user.boundLocationId) {
+      return List.unmodifiable([_activeKios!]);
+    }
+    return const [];
+  }
+
+  /// Warehouse options allowed for this account (mirrors backend `useLokasi().gudangKerja`).
+  List<WarehouseLocation> get accessibleWarehouseList {
+    final user = currentUser;
+    if (user == null || !user.isBoundToGudang) return warehouseList;
+    if (user.isUnassignedLocation) return const [];
+    final matched =
+        _warehouseList.where((w) => w.id == user.boundLocationId).toList();
+    if (matched.isNotEmpty) return List.unmodifiable(matched);
+    if (_selectedWarehouse != null &&
+        _selectedWarehouse!.id == user.boundLocationId) {
+      return List.unmodifiable([_selectedWarehouse!]);
+    }
+    return const [];
+  }
+
   bool get requiresOpenShift =>
       !isDemoMode && (currentUser?.requiresOpenShift ?? false);
   bool get needsOpenShift =>
-      requiresOpenShift && isAuthenticated && _activeShift == null;
+      requiresOpenShift &&
+      isAuthenticated &&
+      !isUnassignedLocation &&
+      _activeShift == null;
   bool get canOpname =>
       isAdmin ||
       (currentUser?.hasPermission('opname.tambah') ?? false) ||
@@ -756,6 +1002,112 @@ class PosController extends ChangeNotifier {
     notifyListeners();
   }
 
+  // ==================== PRINTER SETTINGS & PRINTING (macOS & Windows) ====================
+
+  Future<void> savePrinterSettings(PrinterSettings settings) async {
+    _printerSettings = settings;
+    await storage.savePrinterSettings(settings);
+    notifyListeners();
+    showToast(
+      'Pengaturan printer disimpan (${settings.activeReceiptPrinterLabel} • ${settings.paperSize.shortLabel})',
+    );
+  }
+
+  Future<List<SystemPrinterInfo>> discoverSystemPrinters() async {
+    if (repository.isDemoMode) {
+      return const [
+        SystemPrinterInfo(
+          url: 'cups://EPSON_TM_T82_Thermal',
+          name: 'EPSON TM-T82 Thermal 80mm',
+          model: 'Thermal Receipt Printer',
+          location: 'USB Kasir',
+          isDefault: true,
+          isAvailable: true,
+        ),
+        SystemPrinterInfo(
+          url: 'cups://Xprinter_XP_58IIH',
+          name: 'Xprinter XP-58IIH 58mm',
+          model: 'Thermal 58mm',
+          location: 'USB Port 2',
+          isDefault: false,
+          isAvailable: true,
+        ),
+        SystemPrinterInfo(
+          url: 'cups://Canon_PIXMA_A4',
+          name: 'Canon PIXMA G2020 (A4)',
+          model: 'Inkjet A4 Document',
+          location: 'Meja Admin',
+          isDefault: false,
+          isAvailable: true,
+        ),
+      ];
+    }
+    return PrinterService.listSystemPrinters();
+  }
+
+  Future<PrintExecutionResult> testNetworkPrinter(String host, int port) {
+    if (repository.isDemoMode) {
+      final clean = host.trim();
+      if (clean.isEmpty) {
+        return Future.value(
+          const PrintExecutionResult(
+            ok: false,
+            message: 'Masukkan alamat IP printer LAN terlebih dahulu.',
+          ),
+        );
+      }
+      return Future.value(
+        PrintExecutionResult(
+          ok: true,
+          message: 'Simulasi: Printer LAN $clean:$port merespons (8 ms).',
+        ),
+      );
+    }
+    return PrinterService.testNetworkPrinter(host, port);
+  }
+
+  Future<PrintExecutionResult> printReceiptAsync(
+    TransactionRecord trx, {
+    PrinterSettings? overrideSettings,
+  }) async {
+    final settings = overrideSettings ?? _printerSettings;
+    final res = await PrinterService.printReceipt(
+      trx,
+      settings,
+      isDemoMode: repository.isDemoMode,
+    );
+    showToast(res.message, isError: !res.ok);
+    return res;
+  }
+
+  Future<PrintExecutionResult> printTestReceiptAsync({
+    PrinterSettings? overrideSettings,
+  }) async {
+    final settings = overrideSettings ?? _printerSettings;
+    final res = await PrinterService.printTestReceipt(
+      settings,
+      kiosName: _activeKios?.name ?? 'Kios Sayur Segar',
+      cashierName: cashierName,
+      isDemoMode: repository.isDemoMode,
+    );
+    showToast(res.message, isError: !res.ok);
+    return res;
+  }
+
+  Future<PrintExecutionResult> printDailyReportAsync(
+    DailyReportExportData data, {
+    ReportPrintOptions options = const ReportPrintOptions(),
+  }) async {
+    final res = await PrinterService.printDailyReport(
+      data,
+      _printerSettings,
+      options: options,
+      isDemoMode: repository.isDemoMode,
+    );
+    showToast(res.message, isError: !res.ok);
+    return res;
+  }
+
   Future<bool> checkServerConnection() async {
     try {
       await repository.pingServer();
@@ -788,6 +1140,33 @@ class PosController extends ChangeNotifier {
     } else if (_connectionStatus == ConnectionStatus.offline) {
       showToast(
         'Server offline — menampilkan data master dari cache lokal',
+        isError: true,
+      );
+    }
+  }
+
+  /// Refreshes active cashier workspace immediately (flushes offline queue,
+  /// reloads fresh server-authoritative kios stock/prices, and updates requests).
+  Future<void> refreshKasirDataNow() async {
+    if (!isAuthenticated) return;
+    if (repository.isDemoMode) {
+      simulateRefresh(label: 'Katalog & stok kios berhasil diperbarui');
+      return;
+    }
+    if (syncEngine.pendingCount > 0 ||
+        syncEngine.pendingCustomers.isNotEmpty ||
+        syncEngine.pendingRequests.isNotEmpty) {
+      await syncEngine.flushQueue();
+    }
+    final snap = await syncEngine.refreshMasterData();
+    if (_disposed) return;
+    unawaited(refreshWarehouseRequests());
+    unawaited(refreshActiveShift());
+    if (snap != null) {
+      showToast('Katalog & stok kios terbaru berhasil dimuat');
+    } else if (_connectionStatus == ConnectionStatus.offline) {
+      showToast(
+        'Server offline — menampilkan data stok dari cache lokal',
         isError: true,
       );
     }
@@ -891,42 +1270,36 @@ class PosController extends ChangeNotifier {
       _needsKiosSelection = true;
       resetCurrentCart(silent: true);
 
+      // Immediately enforce backend-assigned Kios/Gudang ID BEFORE notifying listeners
+      // so bound users never flash KiosPickerModal.
+      await _applyUserLocationBinding(session.user, persist: true);
+
       await storage.saveSession(
         token: session.token,
         expiresAt: session.expiresAt,
         user: session.user,
+        activeKios: _activeKios,
       );
       await _recordRecentLogin(session.user, u);
 
       syncEngine.updateContext(
         isAuthenticated: true,
-        activeKiosId: null,
+        activeKiosId: _activeKios?.id,
         knownMethods: _paymentMethods,
       );
 
       // Fetch initial master data (kios, payment methods, customers, gudang, kategori biaya)
       if (!repository.isDemoMode) {
         await syncEngine.refreshMasterData(silent: true);
-        // If account is bound to a single kios, auto-select & lock it immediately!
-        if (session.user.isBoundToLocation &&
-            session.user.boundLocationId != null) {
-          final boundId = session.user.boundLocationId!;
-          final boundKios = _kiosList.firstWhere(
-            (k) => k.id == boundId,
-            orElse: () => KiosLocation(
-              id: boundId,
-              code: 'KIOS-${boundId.padLeft(2, '0')}',
-              name: session.user.boundLocationName ?? 'Kios Aktif',
-              address: '-',
-              phone: '-',
-            ),
-          );
-          await selectKios(boundKios);
-        }
-        await refreshActiveShift();
-        unawaited(refreshWarehouseRequests());
-        if (_selectedWarehouse != null) {
-          unawaited(refreshWarehouseStock());
+        // Re-apply binding after master data arrives to hydrate full address/metadata
+        await _applyUserLocationBinding(session.user, persist: true);
+        if (!session.user.isUnassignedLocation) {
+          await refreshActiveShift();
+          unawaited(refreshSalesHistory());
+          unawaited(refreshWarehouseRequests());
+          if (_selectedWarehouse != null) {
+            unawaited(refreshWarehouseStock());
+          }
         }
       }
 
@@ -940,6 +1313,7 @@ class PosController extends ChangeNotifier {
       return LoginAttemptResult(
         success: false,
         errorMessage: e.detailedMessage,
+        retryAfterSeconds: e.retryAfterSeconds,
       );
     }
   }
@@ -1004,6 +1378,20 @@ class PosController extends ChangeNotifier {
   // ==================== KIOS SELECTION ====================
 
   Future<void> selectKios(KiosLocation kios) async {
+    if (isUnassignedLocation) {
+      showToast(unassignedLocationMessage, isError: true);
+      return;
+    }
+    if (!canSwitchKios &&
+        currentUser?.boundLocationId != null &&
+        kios.id != currentUser!.boundLocationId) {
+      showToast(
+        'Anda hanya dapat bertugas di ${currentUser!.boundLocationName ?? 'lokasi penempatan Anda'}.',
+        isError: true,
+      );
+      return;
+    }
+
     final changed = _activeKios?.id != kios.id;
     _activeKios = kios;
     _needsKiosSelection = false;
@@ -1068,7 +1456,14 @@ class PosController extends ChangeNotifier {
 
   Future<ShiftRecord?> openShiftAsync({required int openingCash}) async {
     if (!isAuthenticated) return null;
-    final kiosId = _activeKios != null ? int.tryParse(_activeKios!.id) : null;
+    if (isUnassignedLocation) {
+      showToast(unassignedLocationMessage, isError: true);
+      throw ApiException(statusCode: 403, message: unassignedLocationMessage);
+    }
+    final boundOrActiveId = isBoundToKios
+        ? currentUser?.boundLocationId
+        : _activeKios?.id;
+    final kiosId = boundOrActiveId != null ? int.tryParse(boundOrActiveId) : null;
     try {
       final shift = await repository.openShift(
         lokasiId: kiosId,
@@ -1145,6 +1540,15 @@ class PosController extends ChangeNotifier {
   // ==================== PANTAU STOK GUDANG PUSAT ====================
 
   Future<void> selectWarehouse(WarehouseLocation warehouse) async {
+    if (isBoundToGudang &&
+        currentUser?.boundLocationId != null &&
+        warehouse.id != currentUser!.boundLocationId) {
+      showToast(
+        'Akun Anda terikat pada ${currentUser!.boundLocationName ?? 'gudang penempatan Anda'}.',
+        isError: true,
+      );
+      return;
+    }
     _selectedWarehouse = warehouse;
     notifyListeners();
     await refreshWarehouseStock();
@@ -1197,6 +1601,10 @@ class PosController extends ChangeNotifier {
     String? note,
     required List<Map<String, dynamic>> items,
   }) async {
+    if (isUnassignedLocation) {
+      showToast(unassignedLocationMessage, isError: true);
+      throw ApiException(statusCode: 403, message: unassignedLocationMessage);
+    }
     final kiosId = _activeKios != null ? int.tryParse(_activeKios!.id) : null;
     final record = await repository.submitOpname(
       lokasiId: kiosId ?? 1,
@@ -1305,6 +1713,10 @@ class PosController extends ChangeNotifier {
     String? description,
     required int paymentMethodId,
   }) async {
+    if (isUnassignedLocation) {
+      showToast(unassignedLocationMessage, isError: true);
+      throw ApiException(statusCode: 403, message: unassignedLocationMessage);
+    }
     final kiosId = _activeKios != null ? int.tryParse(_activeKios!.id) : null;
     final rec = await repository.createCashExpense(
       date: _formatIsoDate(date),
@@ -1430,6 +1842,17 @@ class PosController extends ChangeNotifier {
     if (_currentPage == page) return;
     _currentPage = page;
     notifyListeners();
+    if (page == AppPage.pos &&
+        isAuthenticated &&
+        !repository.isDemoMode &&
+        !isOffline) {
+      final last = lastMasterRefreshAt;
+      final shouldRefresh = last == null ||
+          DateTime.now().difference(last).inSeconds >= 30;
+      if (shouldRefresh) {
+        unawaited(syncEngine.refreshMasterData(silent: true));
+      }
+    }
   }
 
   CartTotals computeTotalsFor({
@@ -2094,6 +2517,10 @@ class PosController extends ChangeNotifier {
     String transferReference = '',
   }) {
     if (_cart.isEmpty) return null;
+    if (isUnassignedLocation) {
+      showToast(unassignedLocationMessage, isError: true);
+      return null;
+    }
 
     final t = totals;
     final isCash = method.isCash;
@@ -2192,6 +2619,10 @@ class PosController extends ChangeNotifier {
       showToast(
         'Transaksi ${trx.id} disimpan lokal — akan dikirim otomatis saat internet aktif',
       );
+    }
+
+    if (_printerSettings.autoPrintOnCheckout) {
+      unawaited(printReceiptAsync(trx));
     }
 
     return trx;
@@ -2651,6 +3082,10 @@ class PosController extends ChangeNotifier {
     String note = '',
   }) async {
     if (items.isEmpty) return;
+    if (isUnassignedLocation) {
+      showToast(unassignedLocationMessage, isError: true);
+      return;
+    }
 
     if (repository.isDemoMode) {
       final code = '#REQ-${_requestCounter.toString().padLeft(3, '0')}';

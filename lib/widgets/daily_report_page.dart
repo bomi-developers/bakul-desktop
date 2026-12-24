@@ -4,7 +4,9 @@ import '../services/daily_report_exporter.dart';
 import '../state/pos_controller.dart';
 import '../theme/pos_theme.dart';
 import '../utils/formatters.dart';
+import 'modals/desktop_date_time_picker.dart';
 import 'modals/modal_shell.dart';
+import 'modals/report_print_preview_modal.dart';
 import 'smooth_scroll_view.dart';
 
 class DailyReportPage extends StatefulWidget {
@@ -52,7 +54,6 @@ class _DailyReportPageState extends State<DailyReportPage> {
   String? _methodIdFilter;
   bool _exportingExcel = false;
   bool _exportingPdf = false;
-  bool _printing = false;
 
   DateTime _dayOnly(DateTime d) => DateTime(d.year, d.month, d.day);
 
@@ -108,11 +109,12 @@ class _DailyReportPageState extends State<DailyReportPage> {
 
   Future<void> _pickDate() async {
     final today = _dayOnly(DateTime.now());
-    final picked = await showDatePicker(
+    final picked = await showDesktopDatePicker(
       context: context,
       initialDate: _selectedDate,
       firstDate: today.subtract(const Duration(days: 365)),
       lastDate: today,
+      title: 'Pilih Tanggal Laporan',
     );
     if (picked != null && mounted) {
       _selectDate(picked);
@@ -165,20 +167,14 @@ class _DailyReportPageState extends State<DailyReportPage> {
     }
   }
 
-  Future<void> _printReport(DailyReportExportData data) async {
-    if (_printing) return;
-    setState(() => _printing = true);
-    try {
-      await DailyReportExporter.printReport(data);
-    } catch (e) {
-      if (!mounted) return;
-      widget.controller.showToast(
-        'Gagal membuka dialog cetak: $e',
-        isError: true,
-      );
-    } finally {
-      if (mounted) setState(() => _printing = false);
-    }
+  void _openPrintPreview(DailyReportExportData data) {
+    showPosModal<void>(
+      context: context,
+      builder: (_) => ReportPrintPreviewModal(
+        controller: widget.controller,
+        reportData: data,
+      ),
+    );
   }
 
   @override
@@ -610,11 +606,11 @@ class _DailyReportPageState extends State<DailyReportPage> {
                     _ExportActionBtn(
                       key: const ValueKey('btn_report_print'),
                       icon: Icons.print_outlined,
-                      label: _printing ? 'Cetak...' : 'Print',
+                      label: 'Print',
                       color: const Color(0xFF1D4ED8),
                       bg: const Color(0xFFEBF0FF),
                       border: const Color(0xFFBFDBFE),
-                      onTap: _printing ? null : () => _printReport(exportData),
+                      onTap: () => _openPrintPreview(exportData),
                     ),
                     const SizedBox(width: 6),
                     _ExportActionBtn(
