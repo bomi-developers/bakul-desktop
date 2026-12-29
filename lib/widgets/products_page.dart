@@ -650,6 +650,8 @@ class _ProductRowState extends State<_ProductRow> {
                 children: [
                   Text(
                     formatRupiah(p.price),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: PosTheme.numStyle(
                       fontSize: 13.5,
                       fontWeight: FontWeight.w800,
@@ -658,6 +660,8 @@ class _ProductRowState extends State<_ProductRow> {
                   ),
                   Text(
                     p.isWeighted ? 'Timbangan / ${p.unit}' : 'Per ${p.unit}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       fontSize: 11,
                       color: PosColors.textMuted,

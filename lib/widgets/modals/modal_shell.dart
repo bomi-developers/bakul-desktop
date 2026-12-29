@@ -229,6 +229,51 @@ class PosPrimaryBtn extends StatelessWidget {
   }
 }
 
+class PosDangerBtn extends StatelessWidget {
+  final String label;
+  final IconData? icon;
+  final VoidCallback? onTap;
+
+  const PosDangerBtn({
+    super.key,
+    required this.label,
+    this.icon,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ElevatedButton(
+      onPressed: onTap,
+      style: ElevatedButton.styleFrom(
+        backgroundColor: PosColors.danger,
+        foregroundColor: Colors.white,
+        disabledBackgroundColor: PosColors.danger.withValues(alpha: 0.45),
+        disabledForegroundColor: Colors.white.withValues(alpha: 0.85),
+        elevation: 0,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        minimumSize: const Size(0, 40),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 16),
+            const SizedBox(width: 7),
+          ],
+          Text(
+            label,
+            style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class PosSecondaryBtn extends StatelessWidget {
   final String label;
   final IconData? icon;

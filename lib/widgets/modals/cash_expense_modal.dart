@@ -115,8 +115,9 @@ class _CashExpenseModalState extends State<CashExpenseModal> {
             label: 'Batal',
             onTap: () => Navigator.of(ctx).pop(),
           ),
-          PosPrimaryBtn(
-            label: 'Konfirmasi',
+          PosDangerBtn(
+            label: 'Batalkan Biaya',
+            icon: Icons.cancel_outlined,
             onTap: () {
               if (reasonCtrl.text.trim().isNotEmpty) {
                 Navigator.of(ctx).pop(reasonCtrl.text.trim());

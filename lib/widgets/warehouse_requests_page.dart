@@ -193,6 +193,7 @@ class _WarehouseRequestsPageState extends State<WarehouseRequestsPage> {
                 children: [
                   // Toolbar
                   Container(
+                    width: double.infinity,
                     padding: const EdgeInsets.symmetric(
                       horizontal: 16,
                       vertical: 12,
@@ -202,45 +203,57 @@ class _WarehouseRequestsPageState extends State<WarehouseRequestsPage> {
                         bottom: BorderSide(color: PosColors.border),
                       ),
                     ),
-                    child: Row(
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        _FilterChip(
-                          label: 'Semua (${allRequests.length})',
-                          active: _statusFilter == 'all',
-                          onTap: () => setState(() => _statusFilter = 'all'),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            _FilterChip(
+                              label: 'Semua (${allRequests.length})',
+                              active: _statusFilter == 'all',
+                              onTap: () =>
+                                  setState(() => _statusFilter = 'all'),
+                            ),
+                            _FilterChip(
+                              label: 'Menunggu ($pendingCount)',
+                              active: _statusFilter == 'pending',
+                              onTap: () =>
+                                  setState(() => _statusFilter = 'pending'),
+                            ),
+                            _FilterChip(
+                              label: 'Dikirim ($shippedCount)',
+                              active: _statusFilter == 'shipped',
+                              onTap: () =>
+                                  setState(() => _statusFilter = 'shipped'),
+                            ),
+                            _FilterChip(
+                              label: 'Diterima ($receivedCount)',
+                              active: _statusFilter == 'received',
+                              onTap: () =>
+                                  setState(() => _statusFilter = 'received'),
+                            ),
+                          ],
                         ),
-                        const SizedBox(width: 6),
-                        _FilterChip(
-                          label: 'Menunggu ($pendingCount)',
-                          active: _statusFilter == 'pending',
-                          onTap: () =>
-                              setState(() => _statusFilter = 'pending'),
-                        ),
-                        const SizedBox(width: 6),
-                        _FilterChip(
-                          label: 'Dikirim ($shippedCount)',
-                          active: _statusFilter == 'shipped',
-                          onTap: () =>
-                              setState(() => _statusFilter = 'shipped'),
-                        ),
-                        const SizedBox(width: 6),
-                        _FilterChip(
-                          label: 'Diterima ($receivedCount)',
-                          active: _statusFilter == 'received',
-                          onTap: () =>
-                              setState(() => _statusFilter = 'received'),
-                        ),
-                        const Spacer(),
-                        PosSecondaryBtn(
-                          label: 'Segarkan',
-                          icon: Icons.refresh_rounded,
-                          onTap: () => ctrl.refreshWarehouseRequests(),
-                        ),
-                        const SizedBox(width: 8),
-                        PosPrimaryBtn(
-                          label: 'Buat Permintaan',
-                          icon: Icons.add_rounded,
-                          onTap: widget.onCreateRequest,
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            PosSecondaryBtn(
+                              label: 'Segarkan',
+                              icon: Icons.refresh_rounded,
+                              onTap: () => ctrl.refreshWarehouseRequests(),
+                            ),
+                            const SizedBox(width: 8),
+                            PosPrimaryBtn(
+                              label: 'Buat Permintaan',
+                              icon: Icons.add_rounded,
+                              onTap: widget.onCreateRequest,
+                            ),
+                          ],
                         ),
                       ],
                     ),

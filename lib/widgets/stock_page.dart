@@ -168,83 +168,81 @@ class _StockPageState extends State<StockPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Row(
-                          children: [
-                            if (isAdmin) ...[
-                              Container(
-                                padding: const EdgeInsets.all(3),
-                                decoration: BoxDecoration(
-                                  color: PosColors.surfaceSubtle,
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(color: PosColors.border),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    _ViewTabBtn(
-                                      label: 'Stok Kios (${all.length})',
-                                      active: effectiveTab == 0,
-                                      onTap: () =>
-                                          setState(() => _tabIndex = 0),
+                        LayoutBuilder(
+                          builder: (context, constraints) {
+                            final isCompact = constraints.maxWidth < 920;
+                            final roleTabSwitcher = isAdmin
+                                ? Container(
+                                    padding: const EdgeInsets.all(3),
+                                    decoration: BoxDecoration(
+                                      color: PosColors.surfaceSubtle,
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(
+                                        color: PosColors.border,
+                                      ),
                                     ),
-                                    _ViewTabBtn(
-                                      label: 'Riwayat Mutasi (${logs.length})',
-                                      active: effectiveTab == 1,
-                                      onTap: () =>
-                                          setState(() => _tabIndex = 1),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        _ViewTabBtn(
+                                          label: 'Stok Kios (${all.length})',
+                                          active: effectiveTab == 0,
+                                          onTap: () =>
+                                              setState(() => _tabIndex = 0),
+                                        ),
+                                        _ViewTabBtn(
+                                          label:
+                                              'Riwayat Mutasi (${logs.length})',
+                                          active: effectiveTab == 1,
+                                          onTap: () =>
+                                              setState(() => _tabIndex = 1),
+                                        ),
+                                      ],
                                     ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                            ],
-                            if (effectiveTab == 0) ...[
-                              Expanded(
-                                child: SizedBox(
-                                  height: 38,
-                                  child: TextField(
-                                    controller: _searchCtrl,
-                                    onChanged: (v) =>
-                                        setState(() => _searchQuery = v),
-                                    style: const TextStyle(fontSize: 13),
-                                    decoration: InputDecoration(
-                                      isDense: true,
-                                      prefixIcon: const Icon(
-                                        Icons.search_rounded,
-                                        size: 17,
-                                        color: PosColors.textMuted,
-                                      ),
-                                      hintText:
-                                          'Cari produk, SKU, atau barcode...',
-                                      hintStyle: const TextStyle(
-                                        color: PosColors.textMuted,
-                                        fontSize: 12.5,
-                                      ),
-                                      filled: true,
-                                      fillColor: PosColors.surfaceSubtle,
-                                      contentPadding:
-                                          const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                        vertical: 8,
-                                      ),
-                                      enabledBorder: OutlineInputBorder(
-                                        borderRadius: BorderRadius.circular(9),
-                                        borderSide: const BorderSide(
-                                          color: PosColors.border,
-                                        ),
-                                      ),
-                                      focusedBorder: OutlineInputBorder(
-                                        borderRadius: BorderRadius.circular(9),
-                                        borderSide: const BorderSide(
-                                          color: PosColors.primary,
-                                          width: 1.5,
-                                        ),
-                                      ),
+                                  )
+                                : null;
+                            final searchField = SizedBox(
+                              height: 38,
+                              child: TextField(
+                                controller: _searchCtrl,
+                                onChanged: (v) =>
+                                    setState(() => _searchQuery = v),
+                                style: const TextStyle(fontSize: 13),
+                                decoration: InputDecoration(
+                                  isDense: true,
+                                  prefixIcon: const Icon(
+                                    Icons.search_rounded,
+                                    size: 17,
+                                    color: PosColors.textMuted,
+                                  ),
+                                  hintText: 'Cari produk, SKU, atau barcode...',
+                                  hintStyle: const TextStyle(
+                                    color: PosColors.textMuted,
+                                    fontSize: 12.5,
+                                  ),
+                                  filled: true,
+                                  fillColor: PosColors.surfaceSubtle,
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 8,
+                                  ),
+                                  enabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(9),
+                                    borderSide: const BorderSide(
+                                      color: PosColors.border,
+                                    ),
+                                  ),
+                                  focusedBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(9),
+                                    borderSide: const BorderSide(
+                                      color: PosColors.primary,
+                                      width: 1.5,
                                     ),
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 10),
+                            );
+                            final actionButtons = <Widget>[
                               PosSecondaryBtn(
                                 label: 'Segarkan',
                                 icon: Icons.refresh_rounded,
@@ -252,48 +250,63 @@ class _StockPageState extends State<StockPage> {
                                   label: 'Data stok kios berhasil disinkronkan',
                                 ),
                               ),
-                              if (widget.onOpenOpname != null) ...[
-                                const SizedBox(width: 8),
+                              if (widget.onOpenOpname != null)
                                 PosPrimaryBtn(
                                   label: 'Stok Opname',
                                   icon: Icons.fact_check_outlined,
                                   onTap: widget.onOpenOpname,
                                 ),
-                              ],
-                              if (!isAdmin && lowCount + emptyCount > 0) ...[
-                                const SizedBox(width: 8),
+                              if (effectiveTab == 0 &&
+                                  !isAdmin &&
+                                  lowCount + emptyCount > 0)
                                 PosPrimaryBtn(
                                   label: 'Minta Kritis',
                                   icon: Icons.local_shipping_outlined,
                                   onTap: widget.onOpenCriticalRequest,
                                 ),
-                              ],
-                            ] else ...[
-                              const Spacer(),
-                              PosSecondaryBtn(
-                                label: 'Segarkan',
-                                icon: Icons.refresh_rounded,
-                                onTap: () => ctrl.simulateRefresh(
-                                  label: 'Data stok kios berhasil disinkronkan',
-                                ),
-                              ),
-                              if (widget.onOpenOpname != null) ...[
-                                const SizedBox(width: 8),
-                                PosPrimaryBtn(
-                                  label: 'Stok Opname',
-                                  icon: Icons.fact_check_outlined,
-                                  onTap: widget.onOpenOpname,
-                                ),
-                              ],
-                              if (logs.isNotEmpty) ...[
-                                const SizedBox(width: 8),
+                              if (effectiveTab != 0 && logs.isNotEmpty)
                                 PosGhostBtn(
                                   label: 'Bersihkan Riwayat',
                                   onTap: ctrl.clearStockLogs,
                                 ),
+                            ];
+
+                            if (isCompact) {
+                              return Wrap(
+                                spacing: 10,
+                                runSpacing: 8,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  ?roleTabSwitcher,
+                                  if (effectiveTab == 0)
+                                    SizedBox(
+                                      width: constraints.maxWidth < 540
+                                          ? constraints.maxWidth
+                                          : 240,
+                                      child: searchField,
+                                    ),
+                                  ...actionButtons,
+                                ],
+                              );
+                            }
+
+                            return Row(
+                              children: [
+                                if (roleTabSwitcher != null) ...[
+                                  roleTabSwitcher,
+                                  const SizedBox(width: 12),
+                                ],
+                                if (effectiveTab == 0)
+                                  Expanded(child: searchField)
+                                else
+                                  const Spacer(),
+                                for (final btn in actionButtons) ...[
+                                  const SizedBox(width: 8),
+                                  btn,
+                                ],
                               ],
-                            ],
-                          ],
+                            );
+                          },
                         ),
                         if (effectiveTab == 0) ...[
                           const SizedBox(height: 10),
@@ -611,19 +624,28 @@ class _StockRowState extends State<_StockRow> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
-                        '${formatCleanDecimal(p.stock)} ${p.unit}',
-                        style: PosTheme.numStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w800,
-                          color: statusFg,
+                      Flexible(
+                        child: Text(
+                          '${formatCleanDecimal(p.stock)} ${p.unit}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: PosTheme.numStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                            color: statusFg,
+                          ),
                         ),
                       ),
-                      Text(
-                        'Min ${formatCleanDecimal(p.minStock)} ${p.unit}',
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: PosColors.textMuted,
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          'Min ${formatCleanDecimal(p.minStock)} ${p.unit}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: PosColors.textMuted,
+                          ),
                         ),
                       ),
                     ],

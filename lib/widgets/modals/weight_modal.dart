@@ -16,11 +16,13 @@ class WeightSelectionResult {
 class WeightModal extends StatefulWidget {
   final Product product;
   final double initialKg;
+  final double? maxAllowedKg;
 
   const WeightModal({
     super.key,
     required this.product,
     this.initialKg = 0.5,
+    this.maxAllowedKg,
   });
 
   @override
@@ -71,8 +73,14 @@ class _WeightModalState extends State<WeightModal> {
     });
   }
 
+  double get _maxKg =>
+      (widget.maxAllowedKg ?? widget.product.stock).clamp(0.0, double.infinity);
+
+  int get _maxGrams => (_maxKg * 1000).round();
+
   WeightSelectionResult _compute() {
-    final raw = double.tryParse(_inputCtrl.text.replaceAll(',', '.')) ?? 0;
+    final rawText = _inputCtrl.text.trim().replaceAll(',', '.');
+    final raw = double.tryParse(rawText) ?? 0;
     if (raw <= 0) {
       return const WeightSelectionResult(kg: 0, subtotal: 0);
     }
@@ -93,6 +101,30 @@ class _WeightModalState extends State<WeightModal> {
         final kg = subtotal / widget.product.price;
         return WeightSelectionResult(kg: kg, subtotal: subtotal);
     }
+  }
+
+  String? _validationError(WeightSelectionResult res) {
+    final rawText = _inputCtrl.text.trim().replaceAll(',', '.');
+    final parsed = double.tryParse(rawText);
+
+    if (_maxGrams <= 0) {
+      return 'Stok ${widget.product.name} di kios sudah habis atau seluruhnya ada di keranjang.';
+    }
+    if (rawText.startsWith('-') || (parsed != null && parsed < 0)) {
+      return _mode == WeightInputMode.nominal
+          ? 'Nominal pembelian tidak boleh negatif.'
+          : 'Berat tidak boleh negatif.';
+    }
+    final grams = (res.kg * 1000).round();
+    if (rawText.isEmpty || res.kg <= 0 || grams < 1 || res.subtotal <= 0) {
+      return _mode == WeightInputMode.nominal
+          ? 'Masukkan nominal lebih dari Rp 0.'
+          : 'Berat harus lebih dari 0 (minimal 1 gram).';
+    }
+    if (grams > _maxGrams) {
+      return 'Berat melebihi stok kios (maksimal ${formatCleanDecimal(_maxKg)} kg / $_maxGrams g).';
+    }
+    return null;
   }
 
   List<({String label, String value})> get _presets {
@@ -137,14 +169,15 @@ class _WeightModalState extends State<WeightModal> {
 
   void _confirm() {
     final res = _compute();
-    if (res.kg <= 0 || res.subtotal <= 0) return;
+    if (_validationError(res) != null) return;
     Navigator.of(context).pop(res);
   }
 
   @override
   Widget build(BuildContext context) {
     final res = _compute();
-    final valid = res.kg > 0 && res.subtotal > 0;
+    final errorMsg = _validationError(res);
+    final valid = errorMsg == null;
 
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
@@ -172,7 +205,7 @@ class _WeightModalState extends State<WeightModal> {
             child: PosModalTitle(
               title: widget.product.name,
               subtitle:
-                  '${formatRupiah(widget.product.price)} / ${widget.product.unit}',
+                  '${formatRupiah(widget.product.price)} / ${widget.product.unit} • Stok tersedia: ${formatCleanDecimal(_maxKg)} kg',
             ),
           ),
         ],
@@ -214,18 +247,22 @@ class _WeightModalState extends State<WeightModal> {
 
           // Big Number Input
           TextField(
+            key: const ValueKey('input_weight_value'),
             controller: _inputCtrl,
             focusNode: _inputFocus,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            keyboardType: const TextInputType.numberWithOptions(
+              decimal: true,
+              signed: true,
+            ),
             inputFormatters: [
-              FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
+              FilteringTextInputFormatter.allow(RegExp(r'[-0-9.,]')),
             ],
             onChanged: (_) => setState(() {}),
             onSubmitted: (_) => _confirm(),
             style: PosTheme.numStyle(
               fontSize: 22,
               fontWeight: FontWeight.w800,
-              color: PosColors.text,
+              color: errorMsg != null ? PosColors.danger : PosColors.text,
             ),
             decoration: InputDecoration(
               contentPadding: const EdgeInsets.symmetric(
@@ -233,27 +270,70 @@ class _WeightModalState extends State<WeightModal> {
                 vertical: 14,
               ),
               suffixText: _unitSuffix,
-              suffixStyle: const TextStyle(
+              suffixStyle: TextStyle(
                 fontSize: 15,
                 fontWeight: FontWeight.w700,
-                color: PosColors.textMuted,
+                color: errorMsg != null
+                    ? PosColors.danger
+                    : PosColors.textMuted,
               ),
               enabledBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(12),
-                borderSide: const BorderSide(
-                  color: PosColors.borderStrong,
+                borderSide: BorderSide(
+                  color: errorMsg != null
+                      ? PosColors.danger
+                      : PosColors.borderStrong,
                   width: 2,
                 ),
               ),
               focusedBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(12),
-                borderSide: const BorderSide(
-                  color: PosColors.primary,
+                borderSide: BorderSide(
+                  color: errorMsg != null
+                      ? PosColors.danger
+                      : PosColors.primary,
                   width: 2,
                 ),
               ),
             ),
           ),
+          if (errorMsg != null) ...[
+            const SizedBox(height: 8),
+            Container(
+              key: const ValueKey('weight_modal_error'),
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+              decoration: BoxDecoration(
+                color: PosColors.dangerSoft,
+                borderRadius: BorderRadius.circular(9),
+                border: Border.all(color: PosColors.dangerBorder),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.only(top: 1),
+                    child: Icon(
+                      Icons.error_outline_rounded,
+                      size: 15,
+                      color: PosColors.danger,
+                    ),
+                  ),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      errorMsg,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: PosColors.danger,
+                        height: 1.35,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
 
           // Quick Preset Chips
@@ -275,55 +355,75 @@ class _WeightModalState extends State<WeightModal> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
             decoration: BoxDecoration(
-              color: PosColors.primarySoft,
+              color: errorMsg != null
+                  ? PosColors.dangerSoft
+                  : PosColors.primarySoft,
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: PosColors.primaryBorder),
+              border: Border.all(
+                color: errorMsg != null
+                    ? PosColors.dangerBorder
+                    : PosColors.primaryBorder,
+              ),
             ),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Berat Ditimbang',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: PosColors.textSecondary,
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Berat Ditimbang',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: PosColors.textSecondary,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      formatWeight(res.kg),
-                      style: PosTheme.numStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w800,
+                      const SizedBox(height: 3),
+                      Text(
+                        formatWeight(res.kg),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: PosTheme.numStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w800,
+                          color: errorMsg != null
+                              ? PosColors.danger
+                              : PosColors.text,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    const Text(
-                      'Subtotal Harga',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: PosColors.textSecondary,
+                const SizedBox(width: 10),
+                Flexible(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      const Text(
+                        'Subtotal Harga',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: PosColors.textSecondary,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      formatRupiah(res.subtotal),
-                      style: PosTheme.numStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
-                        color: PosColors.primary,
+                      const SizedBox(height: 3),
+                      Text(
+                        formatRupiah(res.subtotal),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: PosTheme.numStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          color: errorMsg != null
+                              ? PosColors.danger
+                              : PosColors.primary,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ],
             ),

@@ -5,6 +5,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/api_config.dart';
 import '../models/pos_models.dart';
+import '../models/shortcut_config.dart';
 
 class StoredSession {
   final String? token;
@@ -116,6 +117,12 @@ abstract class LocalStorage {
   // Printer Settings (macOS & Windows)
   Future<PrinterSettings> loadPrinterSettings();
   Future<void> savePrinterSettings(PrinterSettings settings);
+
+  // Custom Keyboard Shortcuts
+  Future<Map<PosShortcutAction, ShortcutCombo>> loadCustomShortcuts();
+  Future<void> saveCustomShortcuts(
+    Map<PosShortcutAction, ShortcutCombo> overrides,
+  );
 }
 
 /// Production desktop local store: SharedPreferences for small metadata/session,
@@ -130,6 +137,7 @@ class DiskLocalStorage implements LocalStorage {
   static const _kActiveKiosJson = 'bakul_active_kios_json';
   static const _kActiveShiftJson = 'bakul_active_shift_json';
   static const _kPrinterSettingsJson = 'bakul_printer_settings_json';
+  static const _kCustomShortcutsJson = 'bakul_custom_shortcuts_json';
 
   SharedPreferences? _prefs;
   Directory? _cacheDir;
@@ -539,6 +547,50 @@ class DiskLocalStorage implements LocalStorage {
     final prefs = await _ensurePrefs;
     await prefs.setString(_kPrinterSettingsJson, jsonEncode(settings.toJson()));
   }
+
+  @override
+  Future<Map<PosShortcutAction, ShortcutCombo>> loadCustomShortcuts() async {
+    final prefs = await _ensurePrefs;
+    final raw = prefs.getString(_kCustomShortcutsJson);
+    if (raw == null || raw.isEmpty) return const {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return const {};
+      final actionsByName = {
+        for (final action in PosShortcutAction.values) action.name: action,
+      };
+      final result = <PosShortcutAction, ShortcutCombo>{};
+      for (final entry in decoded.entries) {
+        final action = actionsByName[entry.key.toString()];
+        if (action == null || entry.value is! Map) continue;
+        final combo = ShortcutCombo.fromJson(
+          Map<String, dynamic>.from(entry.value as Map),
+        );
+        if (combo != null) {
+          result[action] = combo;
+        }
+      }
+      return result;
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  @override
+  Future<void> saveCustomShortcuts(
+    Map<PosShortcutAction, ShortcutCombo> overrides,
+  ) async {
+    final prefs = await _ensurePrefs;
+    if (overrides.isEmpty) {
+      await prefs.remove(_kCustomShortcutsJson);
+      return;
+    }
+    final payload = <String, dynamic>{
+      for (final entry in overrides.entries)
+        entry.key.name: entry.value.toJson(),
+    };
+    await prefs.setString(_kCustomShortcutsJson, jsonEncode(payload));
+  }
 }
 
 /// Fast in-memory implementation for unit tests & deterministic widget tests.
@@ -562,6 +614,7 @@ class MemoryLocalStorage implements LocalStorage {
   List<WarehouseRequest> _pendingRequests = [];
   List<RecentLoginAccount> _recentLogins = [];
   PrinterSettings _printerSettings = const PrinterSettings();
+  Map<PosShortcutAction, ShortcutCombo> _customShortcuts = {};
 
   @override
   Future<void> init() async {}
@@ -715,4 +768,13 @@ class MemoryLocalStorage implements LocalStorage {
   @override
   Future<void> savePrinterSettings(PrinterSettings settings) async =>
       _printerSettings = settings;
+
+  @override
+  Future<Map<PosShortcutAction, ShortcutCombo>> loadCustomShortcuts() async =>
+      Map<PosShortcutAction, ShortcutCombo>.from(_customShortcuts);
+  @override
+  Future<void> saveCustomShortcuts(
+    Map<PosShortcutAction, ShortcutCombo> overrides,
+  ) async =>
+      _customShortcuts = Map<PosShortcutAction, ShortcutCombo>.from(overrides);
 }

@@ -1,8 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
+import 'package:bakul_desktop/main.dart';
 import 'package:bakul_desktop/models/api_dtos.dart';
 import 'package:bakul_desktop/models/pos_models.dart';
+import 'package:bakul_desktop/models/shortcut_config.dart';
 import 'package:bakul_desktop/repositories/api_pos_repository.dart';
 import 'package:bakul_desktop/repositories/mock_pos_repository.dart';
 import 'package:bakul_desktop/services/api_client.dart';
@@ -10,9 +11,18 @@ import 'package:bakul_desktop/services/api_exception.dart';
 import 'package:bakul_desktop/services/daily_report_exporter.dart';
 import 'package:bakul_desktop/services/local_storage.dart';
 import 'package:bakul_desktop/services/printer_service.dart';
+import 'package:bakul_desktop/screens/login_screen.dart';
 import 'package:bakul_desktop/state/pos_controller.dart';
+import 'package:bakul_desktop/widgets/modals/customer_picker_modal.dart';
+import 'package:bakul_desktop/widgets/modals/payment_modal.dart';
+import 'package:bakul_desktop/widgets/modals/product_form_modal.dart';
+import 'package:bakul_desktop/widgets/modals/shift_modal.dart';
+import 'package:bakul_desktop/widgets/modals/weight_modal.dart';
+import 'package:bakul_desktop/widgets/product_card.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _FakeHttpAdapter implements HttpClientAdapter {
@@ -1249,6 +1259,466 @@ void main() {
         expect(bytes.length, greaterThan(400));
         expect(utf8.decode(bytes.take(5).toList()), '%PDF-');
       }
+    });
+  });
+
+  group('Custom Keyboard Shortcuts Persistence (UX-09)', () {
+    test('ShortcutCombo round-trips JSON and rejects modifier-only/invalid keys', () {
+      const combo = ShortcutCombo(
+        LogicalKeyboardKey.f8,
+        ctrl: true,
+        alt: true,
+        shift: false,
+      );
+      final restored = ShortcutCombo.fromJson(combo.toJson());
+      expect(restored, isNotNull);
+      expect(restored!.sameBinding(combo), isTrue);
+      expect(restored.displayLabel, 'Ctrl+Alt+F8');
+
+      // Invalid & modifier-only keys safely return null
+      expect(ShortcutCombo.fromJson({'keyId': 0}), isNull);
+      expect(
+        ShortcutCombo.fromJson({
+          'keyId': LogicalKeyboardKey.controlLeft.keyId,
+          'ctrl': true,
+        }),
+        isNull,
+      );
+    });
+
+    test('PosController persists customized shortcuts to DiskLocalStorage across restarts and clears on reset', () async {
+      SharedPreferences.setMockInitialValues({});
+      final tempDir = Directory.systemTemp.createTempSync('bakul_shortcuts_test_');
+      addTearDown(() => tempDir.deleteSync(recursive: true));
+
+      final storage1 = DiskLocalStorage(customDirectory: tempDir);
+      final ctrl1 = PosController(
+        repository: MockPosRepository(),
+        storage: storage1,
+        autoInitialize: false,
+      );
+      await ctrl1.initialize();
+
+      const customCheckout = ShortcutCombo(LogicalKeyboardKey.f8, alt: true);
+      const customSearch = ShortcutCombo(LogicalKeyboardKey.keyK, ctrl: true);
+
+      expect(ctrl1.updateShortcut(PosShortcutAction.checkout, customCheckout), isNull);
+      expect(ctrl1.updateShortcut(PosShortcutAction.focusSearch, customSearch), isNull);
+      expect(ctrl1.customizedShortcutCount, 2);
+
+      // Let unawaited storage write complete before simulating restart
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      ctrl1.dispose();
+
+      // Simulate fresh app launch loading from same DiskLocalStorage
+      final storage2 = DiskLocalStorage(customDirectory: tempDir);
+      final ctrl2 = PosController(
+        repository: MockPosRepository(),
+        storage: storage2,
+        autoInitialize: false,
+      );
+      await ctrl2.initialize();
+
+      expect(
+        ctrl2.shortcutFor(PosShortcutAction.checkout).sameBinding(customCheckout),
+        isTrue,
+      );
+      expect(
+        ctrl2.shortcutFor(PosShortcutAction.focusSearch).sameBinding(customSearch),
+        isTrue,
+      );
+      expect(ctrl2.customizedShortcutCount, 2);
+
+      // Reset single shortcut -> persists removal of that action only
+      ctrl2.resetShortcut(PosShortcutAction.checkout);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      ctrl2.dispose();
+
+      final storage3 = DiskLocalStorage(customDirectory: tempDir);
+      final ctrl3 = PosController(
+        repository: MockPosRepository(),
+        storage: storage3,
+        autoInitialize: false,
+      );
+      await ctrl3.initialize();
+      expect(ctrl3.isShortcutCustomized(PosShortcutAction.checkout), isFalse);
+      expect(
+        ctrl3.shortcutFor(PosShortcutAction.focusSearch).sameBinding(customSearch),
+        isTrue,
+      );
+
+      // Reset all -> clears storage cleanly
+      ctrl3.resetAllShortcuts();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(await storage3.loadCustomShortcuts(), isEmpty);
+      ctrl3.dispose();
+    });
+  });
+
+  group('Stock Guards, WeightModal Validation & Zero-Stock Protection (UX-11 & UX-12)', () {
+    test('PosController blocks stock=0, caps unit/weighted qty at kios stock, and clamps discount <= subtotal', () async {
+      final ctrl = PosController.demo();
+      addTearDown(ctrl.dispose);
+      await ctrl.loginAsync(username: 'kasir', password: '123');
+      await ctrl.selectKios(ctrl.kiosList.first);
+
+      // 1. Zero-stock product cannot be added
+      const zeroProd = Product(
+        id: 'p-zero-test',
+        sku: 'SKU-ZERO',
+        barcode: '8990000000000',
+        plu: '',
+        name: 'Produk Stok Habis',
+        category: 'sayur',
+        saleType: SaleType.unit,
+        unit: 'ikat',
+        price: 5000,
+        stock: 0,
+        minStock: 5,
+        image: '',
+      );
+      expect(ctrl.addProductToCart(zeroProd), isFalse);
+      expect(ctrl.findCartItem(zeroProd.id), isNull);
+
+      // 2. Unit product cannot exceed available kios stock via add or (+)
+      final unitProd = ctrl.products.firstWhere((p) => !p.isWeighted && p.stock >= 2);
+      final maxStock = unitProd.stock.floor();
+      expect(ctrl.addProductToCart(unitProd, qty: maxStock.toDouble()), isTrue);
+      expect(ctrl.findCartItem(unitProd.id)!.qty, maxStock.toDouble());
+      expect(ctrl.addProductToCart(unitProd, qty: 1), isFalse);
+      ctrl.adjustUnitQty(unitProd.id, 1);
+      expect(ctrl.findCartItem(unitProd.id)!.qty, maxStock.toDouble());
+      ctrl.adjustUnitQty(unitProd.id, -1);
+      expect(ctrl.findCartItem(unitProd.id)!.qty, (maxStock - 1).toDouble());
+
+      // 3. Weighted product rejects 0, negative, and > stock
+      final weighted = ctrl.products.firstWhere((p) => p.isWeighted && p.stock >= 1);
+      expect(
+        ctrl.setWeightedCartItem(
+          product: weighted,
+          kg: 0,
+          subtotal: 0,
+          editingExisting: false,
+        ),
+        isFalse,
+      );
+      expect(
+        ctrl.setWeightedCartItem(
+          product: weighted,
+          kg: weighted.stock + 5,
+          subtotal: ((weighted.stock + 5) * weighted.price).round(),
+          editingExisting: false,
+        ),
+        isFalse,
+      );
+      expect(ctrl.findCartItem(weighted.id), isNull);
+
+      expect(
+        ctrl.setWeightedCartItem(
+          product: weighted,
+          kg: weighted.stock,
+          subtotal: (weighted.stock * weighted.price).round(),
+          editingExisting: false,
+        ),
+        isTrue,
+      );
+      ctrl.adjustWeightQty(weighted.id, 0.25);
+      expect(ctrl.findCartItem(weighted.id)!.qty, closeTo(weighted.stock, 0.001));
+
+      // 4. Discount > subtotal is clamped so total >= 0
+      final sub = ctrl.totals.subtotal;
+      ctrl.setCharge(
+        ChargeTab.discount,
+        enabled: true,
+        mode: DiscountMode.rp,
+        value: (sub + 500000).toDouble(),
+      );
+      expect(ctrl.totals.discountAmount, sub);
+      expect(ctrl.totals.total, 0);
+    });
+
+    testWidgets('WeightModal flags 0, negative, and over-stock input with red validation error & disabled save button', (tester) async {
+      const product = Product(
+        id: 'w-test',
+        sku: 'SKU-W',
+        barcode: '899001122',
+        plu: '00012',
+        name: 'Tomat Merah',
+        category: 'sayur',
+        saleType: SaleType.weight,
+        unit: 'kg',
+        price: 14000,
+        stock: 2.0,
+        minStock: 1.0,
+        image: '',
+      );
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: WeightModal(product: product, initialKg: 0.5, maxAllowedKg: 2.0),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      // Valid initial value -> no error, save button enabled
+      expect(find.byKey(const ValueKey('weight_modal_error')), findsNothing);
+      expect(
+        tester.widget<ElevatedButton>(find.byType(ElevatedButton).first).onPressed,
+        isNotNull,
+      );
+
+      // Over-stock (2.5 kg > 2.0 kg) -> error shown, save button disabled
+      await tester.enterText(find.byKey(const ValueKey('input_weight_value')), '2.5');
+      await tester.pump();
+      expect(find.byKey(const ValueKey('weight_modal_error')), findsOneWidget);
+      expect(find.textContaining('melebihi stok kios'), findsOneWidget);
+      expect(
+        tester.widget<ElevatedButton>(find.byType(ElevatedButton).first).onPressed,
+        isNull,
+      );
+
+      // Zero -> error shown, save button disabled
+      await tester.enterText(find.byKey(const ValueKey('input_weight_value')), '0');
+      await tester.pump();
+      expect(find.byKey(const ValueKey('weight_modal_error')), findsOneWidget);
+      expect(find.textContaining('lebih dari 0'), findsOneWidget);
+      expect(
+        tester.widget<ElevatedButton>(find.byType(ElevatedButton).first).onPressed,
+        isNull,
+      );
+
+      // Negative -> error shown, save button disabled
+      await tester.enterText(find.byKey(const ValueKey('input_weight_value')), '-0.5');
+      await tester.pump();
+      expect(find.byKey(const ValueKey('weight_modal_error')), findsOneWidget);
+      expect(find.textContaining('tidak boleh negatif'), findsOneWidget);
+      expect(
+        tester.widget<ElevatedButton>(find.byType(ElevatedButton).first).onPressed,
+        isNull,
+      );
+    });
+
+    testWidgets('ProductCard with stock 0 displays Habis badge and ignores tap', (tester) async {
+      var tapped = false;
+      const zeroProduct = Product(
+        id: 'p-zero',
+        sku: 'SKU-0',
+        barcode: '899000000',
+        plu: '',
+        name: 'Bayam Habis',
+        category: 'sayur',
+        saleType: SaleType.unit,
+        unit: 'ikat',
+        price: 5000,
+        stock: 0,
+        minStock: 5,
+        image: '',
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 200,
+              height: 190,
+              child: ProductCard(
+                product: zeroProduct,
+                onTap: () => tapped = true,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('Habis'), findsOneWidget);
+      await tester.tap(find.text('Bayam Habis'));
+      await tester.pump();
+      expect(tapped, isFalse);
+    });
+  });
+
+  group('Inline Form Validation Across Login, Product, Customer, Shift & Payment (UX-26)', () {
+    testWidgets('LoginScreen renders inline field errors for empty & 422 validation failures', (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final dio = Dio();
+      dio.httpClientAdapter = _FakeHttpAdapter((options) async {
+        if (options.path.endsWith('/auth/login')) {
+          return _jsonResponse(
+            {
+              'message': 'Email atau password salah.',
+              'errors': {
+                'email': ['Email atau password salah.'],
+              },
+            },
+            statusCode: 422,
+          );
+        }
+        return _jsonResponse({'message': 'ok'});
+      });
+
+      final ctrl = PosController(
+        repository: ApiPosRepository(client: ApiClient(dio: dio)),
+        storage: MemoryLocalStorage(),
+        autoInitialize: false,
+      );
+      addTearDown(ctrl.dispose);
+
+      await tester.pumpWidget(MaterialApp(home: LoginScreen(controller: ctrl)));
+      await tester.pump();
+
+      // Empty submit -> inline errors under both fields
+      await tester.tap(find.byKey(const ValueKey('btn_login_submit')));
+      await tester.pump();
+      expect(find.text('Email / username wajib diisi.'), findsOneWidget);
+      expect(find.text('Password wajib diisi.'), findsOneWidget);
+
+      // 422 server error -> inline under email field
+      await tester.enterText(
+        find.byKey(const ValueKey('input_login_user')),
+        'salah@bakul.test',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('input_login_pass')),
+        'wrongpass',
+      );
+      await tester.tap(find.byKey(const ValueKey('btn_login_submit')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text('Email atau password salah.'), findsOneWidget);
+    });
+
+    testWidgets('ProductFormModal shows inline errors for negative price and duplicate barcode', (tester) async {
+      final ctrl = PosController.demo();
+      addTearDown(ctrl.dispose);
+      await ctrl.loginAsync(username: 'admin', password: '123');
+      await ctrl.selectKios(ctrl.kiosList.first);
+      final existingBarcode = ctrl.products.first.barcode;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: ProductFormModal(controller: ctrl)),
+        ),
+      );
+      await tester.pump();
+
+      // Negative price -> inline validation error under price field
+      await tester.enterText(find.byKey(const ValueKey('input_product_name')), 'Tomat Uji');
+      await tester.enterText(find.byKey(const ValueKey('input_product_price')), '-5000');
+      await tester.tap(find.text('Simpan Produk'));
+      await tester.pump();
+      expect(find.text('Harga tidak boleh negatif'), findsOneWidget);
+
+      // Valid price + duplicate barcode -> inline error under barcode field
+      await tester.enterText(find.byKey(const ValueKey('input_product_price')), '12000');
+      await tester.enterText(find.byKey(const ValueKey('input_product_barcode')), existingBarcode);
+      await tester.tap(find.text('Simpan Produk'));
+      await tester.pump();
+      expect(find.text('Barcode sudah digunakan oleh produk lain.'), findsOneWidget);
+    });
+
+    testWidgets('CustomerPickerModal, ShiftModal & PaymentModal show inline field errors', (tester) async {
+      final ctrl = PosController.demo();
+      addTearDown(ctrl.dispose);
+      await ctrl.loginAsync(username: 'kasir', password: '123');
+      await ctrl.selectKios(ctrl.kiosList.first);
+
+      // 1. CustomerPickerModal empty name -> inline under Nama Customer
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: CustomerPickerModal(controller: ctrl)),
+        ),
+      );
+      await tester.pump();
+      await tester.tap(find.text('Tambah'));
+      await tester.pump();
+      await tester.tap(find.text('Simpan & Pilih Customer'));
+      await tester.pump();
+      expect(find.text('Nama customer wajib diisi.'), findsOneWidget);
+
+      // 2. ShiftModal negative modal awal -> inline under opening cash field
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: ShiftModal(controller: ctrl)),
+        ),
+      );
+      await tester.pump();
+      await tester.enterText(find.byKey(const ValueKey('input_shift_opening_cash')), '-1000');
+      await tester.tap(find.text('Buka Shift Sekarang'));
+      await tester.pump();
+      expect(find.text('Modal awal tidak boleh negatif.'), findsOneWidget);
+
+      // 3. PaymentModal insufficient cash -> inline error under cash input
+      ctrl.addProductToCart(ctrl.products.first);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: PaymentModal(controller: ctrl)),
+        ),
+      );
+      await tester.pump();
+      await tester.enterText(find.byKey(const ValueKey('input_payment_cash')), '100');
+      await tester.pump();
+      expect(find.textContaining('Nominal kurang'), findsOneWidget);
+    });
+  });
+
+  group('Compact Responsiveness, Destructive Confirmations & Dismissible Toast (UX-28)', () {
+    testWidgets('Zero RenderFlex overflows at compact 960x720 (<1020px) across Login & all 6 pages + Logout confirm dialog', (tester) async {
+      tester.view.physicalSize = const Size(960, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(const SayurSegarPosApp(useDemoMode: true));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Login as Admin (renders all admin controls & tabs on every page)
+      await tester.enterText(find.byKey(const ValueKey('input_login_user')), 'admin');
+      await tester.enterText(find.byKey(const ValueKey('input_login_pass')), '123');
+      await tester.tap(find.byKey(const ValueKey('btn_login_submit')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.tap(find.text('Mulai Kasir di Kios Ini'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      // Traverse all 6 sidebar pages at compact 960x720
+      for (final navKey in [
+        'nav_pos',
+        'nav_products',
+        'nav_stock',
+        'nav_warehouse_requests',
+        'nav_warehouse_stock',
+        'nav_daily_report',
+      ]) {
+        await tester.tap(find.byKey(ValueKey(navKey)));
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+
+      // Open AccountModal -> Logout -> cancel stays logged in -> confirm logs out
+      await tester.tap(find.byKey(const ValueKey('btn_topbar_account')));
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tap(find.byKey(const ValueKey('btn_account_logout')));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('Keluar dari Akun?'), findsOneWidget);
+      await tester.tap(find.text('Batal'));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('Akun Saya'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('btn_account_logout')));
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tap(find.byKey(const ValueKey('btn_confirm_logout')));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('Masuk ke Kasir Kios'), findsOneWidget);
+
+      // Drain toast timers cleanly
+      await tester.pump(const Duration(seconds: 4));
     });
   });
 }

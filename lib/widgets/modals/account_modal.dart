@@ -63,7 +63,47 @@ class _AccountModalState extends State<AccountModal> {
     });
   }
 
-  void _logout() {
+  Future<void> _logout() async {
+    final hasCart = widget.controller.cart.isNotEmpty;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Row(
+          children: [
+            Icon(Icons.logout_rounded, size: 20, color: PosColors.danger),
+            SizedBox(width: 8),
+            Text(
+              'Keluar dari Akun?',
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+            ),
+          ],
+        ),
+        content: Text(
+          hasCart
+              ? 'Masih ada item di keranjang belanja yang belum dibayar. Yakin ingin keluar dari sesi kasir sekarang?'
+              : 'Sesi login Anda pada perangkat ini akan diakhiri. Antrean transaksi offline lokal tetap tersimpan aman.',
+          style: const TextStyle(
+            fontSize: 13.5,
+            height: 1.45,
+            color: PosColors.textSecondary,
+          ),
+        ),
+        actions: [
+          PosGhostBtn(
+            label: 'Batal',
+            onTap: () => Navigator.of(ctx).pop(false),
+          ),
+          PosDangerBtn(
+            key: const ValueKey('btn_confirm_logout'),
+            label: 'Ya, Keluar',
+            icon: Icons.logout_rounded,
+            onTap: () => Navigator.of(ctx).pop(true),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
     Navigator.of(context).pop();
     widget.controller.logout();
   }

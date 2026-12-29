@@ -22,12 +22,14 @@ class LoginAttemptResult {
   final bool blockedByRole;
   final String? errorMessage;
   final int? retryAfterSeconds;
+  final Map<String, String> fieldErrors;
 
   const LoginAttemptResult({
     required this.success,
     this.blockedByRole = false,
     this.errorMessage,
     this.retryAfterSeconds,
+    this.fieldErrors = const {},
   });
 }
 
@@ -309,6 +311,12 @@ class PosController extends ChangeNotifier {
 
       _recentLogins = await storage.loadRecentLogins();
       _printerSettings = await storage.loadPrinterSettings();
+      final savedShortcuts = await storage.loadCustomShortcuts();
+      if (savedShortcuts.isNotEmpty) {
+        _shortcuts = Map<PosShortcutAction, ShortcutCombo>.from(
+          _defaultShortcuts,
+        )..addAll(savedShortcuts);
+      }
 
       if (!repository.isDemoMode) {
         final cachedKios = await storage.loadKiosList();
@@ -1231,9 +1239,13 @@ class PosController extends ChangeNotifier {
     final p = password.trim();
 
     if (u.isEmpty || p.isEmpty) {
-      return const LoginAttemptResult(
+      final errs = <String, String>{};
+      if (u.isEmpty) errs['email'] = 'Email / username wajib diisi.';
+      if (p.isEmpty) errs['password'] = 'Password wajib diisi.';
+      return LoginAttemptResult(
         success: false,
         errorMessage: 'Email / username dan password wajib diisi.',
+        fieldErrors: errs,
       );
     }
 
@@ -1314,6 +1326,7 @@ class PosController extends ChangeNotifier {
         success: false,
         errorMessage: e.detailedMessage,
         retryAfterSeconds: e.retryAfterSeconds,
+        fieldErrors: e.flatFieldErrors,
       );
     }
   }
@@ -2070,12 +2083,24 @@ class PosController extends ChangeNotifier {
     return null;
   }
 
+  void _persistCustomShortcuts() {
+    final overrides = <PosShortcutAction, ShortcutCombo>{};
+    for (final entry in _shortcuts.entries) {
+      final def = _defaultShortcuts[entry.key];
+      if (def == null || !entry.value.sameBinding(def)) {
+        overrides[entry.key] = entry.value;
+      }
+    }
+    unawaited(storage.saveCustomShortcuts(overrides));
+  }
+
   String? updateShortcut(PosShortcutAction action, ShortcutCombo combo) {
     final conflict = findShortcutConflict(action, combo);
     if (conflict != null) {
       return 'Tombol "${combo.displayLabel}" sudah dipakai untuk "${conflict.label}"';
     }
     _shortcuts[action] = combo;
+    _persistCustomShortcuts();
     notifyListeners();
     showToast('Shortcut "${action.label}" diubah ke ${combo.displayLabel}');
     return null;
@@ -2084,12 +2109,14 @@ class PosController extends ChangeNotifier {
   void resetShortcut(PosShortcutAction action) {
     final def = _defaultShortcuts[action]!;
     _shortcuts[action] = def;
+    _persistCustomShortcuts();
     notifyListeners();
     showToast('Shortcut "${action.label}" dikembalikan ke ${def.displayLabel}');
   }
 
   void resetAllShortcuts() {
     _shortcuts = Map<PosShortcutAction, ShortcutCombo>.from(_defaultShortcuts);
+    _persistCustomShortcuts();
     notifyListeners();
     showToast('Semua pintasan keyboard dikembalikan ke default');
   }
@@ -2235,87 +2262,161 @@ class PosController extends ChangeNotifier {
 
   // ==================== CART ACTIONS ====================
 
-  void addProductToCart(
+  bool _exceedsProductStock(Product product, double targetQty) {
+    if (product.isWeighted) {
+      return (targetQty * 1000).round() > (product.stock * 1000).round();
+    }
+    return targetQty > product.stock.floor() + 0.0001;
+  }
+
+  bool addProductToCart(
     Product product, {
     double qty = 1,
     int? subtotalOverride,
     bool fromScan = false,
   }) {
-    final addedSubtotal = subtotalOverride ?? (qty * product.price).round();
-    final idx = _cart.indexWhere((c) => c.productId == product.id);
+    final effectiveProduct = findProduct(product.id) ?? product;
+    final hasStock = effectiveProduct.isWeighted
+        ? (effectiveProduct.stock * 1000).round() > 0
+        : effectiveProduct.stock.floor() > 0;
+    if (!hasStock) {
+      if (fromScan) _triggerScannerFlash(ScannerFlashState.error);
+      showToast(
+        'Stok "${effectiveProduct.name}" habis di kios ini',
+        isError: true,
+      );
+      return false;
+    }
+
+    if (qty <= 0 ||
+        (effectiveProduct.isWeighted && (qty * 1000).round() < 1)) {
+      showToast('Jumlah pembelian harus lebih dari 0', isError: true);
+      return false;
+    }
+
+    final addedSubtotal =
+        subtotalOverride ?? (qty * effectiveProduct.price).round();
+    final idx = _cart.indexWhere((c) => c.productId == effectiveProduct.id);
+    final existingQty = idx != -1 ? _cart[idx].qty : 0.0;
+    final nextQty = effectiveProduct.isWeighted
+        ? double.parse((existingQty + qty).toStringAsFixed(4))
+        : existingQty + qty;
+
+    if (_exceedsProductStock(effectiveProduct, nextQty)) {
+      if (fromScan) _triggerScannerFlash(ScannerFlashState.error);
+      showToast(
+        'Stok "${effectiveProduct.name}" hanya tersedia ${formatCleanDecimal(effectiveProduct.stock)} ${effectiveProduct.unit}',
+        isError: true,
+      );
+      return false;
+    }
+
     if (idx != -1) {
       final existing = _cart[idx];
-      final nextQty = product.isWeighted
-          ? double.parse((existing.qty + qty).toStringAsFixed(4))
-          : existing.qty + qty;
-      final nextSubtotal = product.isWeighted
+      final nextSubtotal = effectiveProduct.isWeighted
           ? existing.subtotal + addedSubtotal
           : (nextQty * existing.price).round();
       _cart[idx] = existing.copyWith(
-        name: product.name,
-        category: product.category,
-        image: product.image,
-        price: product.price,
+        name: effectiveProduct.name,
+        category: effectiveProduct.category,
+        image: effectiveProduct.image,
+        price: effectiveProduct.price,
         qty: nextQty,
         subtotal: nextSubtotal,
-        weightUnitFactor: product.weightUnitFactor,
+        weightUnitFactor: effectiveProduct.weightUnitFactor,
       );
     } else {
       _cart.add(
         CartItem(
-          productId: product.id,
-          name: product.name,
-          category: product.category,
-          image: product.image,
-          saleType: product.saleType,
-          unit: product.unit,
-          price: product.price,
-          qty: product.isWeighted ? double.parse(qty.toStringAsFixed(4)) : qty,
+          productId: effectiveProduct.id,
+          name: effectiveProduct.name,
+          category: effectiveProduct.category,
+          image: effectiveProduct.image,
+          saleType: effectiveProduct.saleType,
+          unit: effectiveProduct.unit,
+          price: effectiveProduct.price,
+          qty: effectiveProduct.isWeighted
+              ? double.parse(qty.toStringAsFixed(4))
+              : qty,
           subtotal: addedSubtotal,
-          weightUnitFactor: product.weightUnitFactor,
+          weightUnitFactor: effectiveProduct.weightUnitFactor,
         ),
       );
     }
 
-    _selectedCartProductId = product.id;
-    _triggerCartHighlight(product.id);
+    _selectedCartProductId = effectiveProduct.id;
+    _triggerCartHighlight(effectiveProduct.id);
     notifyListeners();
 
     if (fromScan) {
       _triggerScannerFlash(ScannerFlashState.success);
-      final qtyLabel = product.isWeighted
+      final qtyLabel = effectiveProduct.isWeighted
           ? '${formatCleanDecimal(qty)} kg'
-          : '${qty.round()} ${product.unit}';
-      showToast('Scan berhasil: ${product.name} (+$qtyLabel)');
+          : '${qty.round()} ${effectiveProduct.unit}';
+      showToast('Scan berhasil: ${effectiveProduct.name} (+$qtyLabel)');
     }
+    return true;
   }
 
-  void setWeightedCartItem({
+  bool setWeightedCartItem({
     required Product product,
     required double kg,
     required int subtotal,
     required bool editingExisting,
   }) {
-    final idx = _cart.indexWhere((c) => c.productId == product.id);
+    final effectiveProduct = findProduct(product.id) ?? product;
+    if ((effectiveProduct.stock * 1000).round() <= 0) {
+      showToast(
+        'Stok "${effectiveProduct.name}" habis di kios ini',
+        isError: true,
+      );
+      return false;
+    }
+    if (kg <= 0 || (kg * 1000).round() < 1 || subtotal <= 0) {
+      showToast('Berat harus lebih dari 0 (minimal 1 gram)', isError: true);
+      return false;
+    }
+
+    final idx = _cart.indexWhere((c) => c.productId == effectiveProduct.id);
+    final targetQty = (idx != -1 && !editingExisting)
+        ? double.parse((_cart[idx].qty + kg).toStringAsFixed(4))
+        : double.parse(kg.toStringAsFixed(4));
+
+    if (_exceedsProductStock(effectiveProduct, targetQty)) {
+      showToast(
+        'Berat "${effectiveProduct.name}" melebihi stok kios (${formatCleanDecimal(effectiveProduct.stock)} ${effectiveProduct.unit})',
+        isError: true,
+      );
+      return false;
+    }
+
     if (idx != -1) {
       final existing = _cart[idx];
       if (editingExisting) {
         _cart[idx] = existing.copyWith(
-          qty: double.parse(kg.toStringAsFixed(4)),
+          qty: targetQty,
           subtotal: subtotal,
         );
       } else {
         _cart[idx] = existing.copyWith(
-          qty: double.parse((existing.qty + kg).toStringAsFixed(4)),
+          qty: targetQty,
           subtotal: existing.subtotal + subtotal,
         );
       }
-      _triggerCartHighlight(product.id);
+      _triggerCartHighlight(effectiveProduct.id);
       notifyListeners();
     } else {
-      addProductToCart(product, qty: kg, subtotalOverride: subtotal);
+      final added = addProductToCart(
+        effectiveProduct,
+        qty: kg,
+        subtotalOverride: subtotal,
+      );
+      if (!added) return false;
     }
-    showToast('${product.name} (${formatCleanDecimal(kg)} kg) diperbarui');
+    showToast(
+      '${effectiveProduct.name} (${formatCleanDecimal(targetQty)} kg) diperbarui',
+    );
+    return true;
   }
 
   void adjustUnitQty(String productId, int delta) {
@@ -2326,6 +2427,16 @@ class PosController extends ChangeNotifier {
     if (nextQty <= 0) {
       _cart.removeAt(idx);
     } else {
+      if (delta > 0) {
+        final prod = findProduct(productId);
+        if (prod != null && nextQty > prod.stock.floor()) {
+          showToast(
+            'Stok "${prod.name}" maksimal ${formatCleanDecimal(prod.stock)} ${prod.unit}',
+            isError: true,
+          );
+          return;
+        }
+      }
       _cart[idx] = item.copyWith(
         qty: nextQty.toDouble(),
         subtotal: nextQty * item.price,
@@ -2338,10 +2449,32 @@ class PosController extends ChangeNotifier {
     final idx = _cart.indexWhere((c) => c.productId == productId);
     if (idx == -1) return;
     final item = _cart[idx];
-    final nextQty = double.parse((item.qty + deltaKg).toStringAsFixed(4));
+    var nextQty = double.parse((item.qty + deltaKg).toStringAsFixed(4));
     if (nextQty <= 0) {
       _cart.removeAt(idx);
     } else {
+      if (deltaKg > 0) {
+        final prod = findProduct(productId);
+        if (prod != null) {
+          final maxGrams = (prod.stock * 1000).round();
+          final currentGrams = (item.qty * 1000).round();
+          final nextGrams = (nextQty * 1000).round();
+          if (currentGrams >= maxGrams) {
+            showToast(
+              'Stok "${prod.name}" maksimal ${formatCleanDecimal(prod.stock)} ${prod.unit}',
+              isError: true,
+            );
+            return;
+          }
+          if (nextGrams > maxGrams) {
+            nextQty = double.parse(prod.stock.toStringAsFixed(4));
+            showToast(
+              'Mencapai batas stok "${prod.name}" (${formatCleanDecimal(prod.stock)} ${prod.unit})',
+              isError: true,
+            );
+          }
+        }
+      }
       _cart[idx] = item.copyWith(
         qty: nextQty,
         subtotal: (nextQty * item.price).round(),
@@ -2823,11 +2956,27 @@ class PosController extends ChangeNotifier {
     String barcode = '',
     String sku = '',
     String image = '',
+    void Function(String message, Map<String, String> fieldErrors)?
+        onValidationError,
   }) async {
     if (!isAdmin) {
-      showToast('Hanya role Admin yang dapat mengelola master produk',
-          isError: true);
+      const msg = 'Hanya role Admin yang dapat mengelola master produk';
+      showToast(msg, isError: true);
+      onValidationError?.call(msg, const {});
       return false;
+    }
+    final cleanBarcode = barcode.trim();
+    if (cleanBarcode.isNotEmpty) {
+      final duplicate = _products.any(
+        (p) =>
+            p.id != editId &&
+            p.barcode.trim().toLowerCase() == cleanBarcode.toLowerCase(),
+      );
+      if (duplicate) {
+        const msg = 'Barcode sudah digunakan oleh produk lain.';
+        onValidationError?.call(msg, const {'barcode': msg});
+        return false;
+      }
     }
     final cleanUnit = saleType == SaleType.weight
         ? 'kg'
@@ -2840,7 +2989,7 @@ class PosController extends ChangeNotifier {
       if (idx == -1) return false;
       final existing = _products[idx];
       final draft = existing.copyWith(
-        barcode: barcode.trim().isEmpty ? existing.barcode : barcode.trim(),
+        barcode: cleanBarcode.isEmpty ? existing.barcode : cleanBarcode,
         sku: sku.trim().isEmpty ? existing.sku : sku.trim(),
         name: name.trim(),
         category: category,
@@ -2858,7 +3007,10 @@ class PosController extends ChangeNotifier {
             localImagePath: isLocalFile ? image.trim() : null,
           );
         } on ApiException catch (e) {
-          showToast(e.detailedMessage, isError: true);
+          onValidationError?.call(e.detailedMessage, e.flatFieldErrors);
+          if (e.flatFieldErrors.isEmpty) {
+            showToast(e.detailedMessage, isError: true);
+          }
           return false;
         }
       }
@@ -2914,7 +3066,10 @@ class PosController extends ChangeNotifier {
           localImagePath: isLocalFile ? image.trim() : null,
         );
       } on ApiException catch (e) {
-        showToast(e.detailedMessage, isError: true);
+        onValidationError?.call(e.detailedMessage, e.flatFieldErrors);
+        if (e.flatFieldErrors.isEmpty) {
+          showToast(e.detailedMessage, isError: true);
+        }
         return false;
       }
     }

@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../models/pos_models.dart';
+import '../../services/api_exception.dart';
 import '../../state/pos_controller.dart';
 import '../../theme/pos_theme.dart';
 import '../../utils/formatters.dart';
@@ -29,6 +30,7 @@ class _ShiftModalState extends State<ShiftModal> {
   int _tab = 0; // 0 = Shift Aktif / Buka, 1 = Riwayat Shift
   bool _submitting = false;
   String? _error;
+  Map<String, String> _fieldErrors = {};
   ShiftRecord? _closedResult;
   ShiftRecord? _selectedHistoryDetail;
 
@@ -49,14 +51,26 @@ class _ShiftModalState extends State<ShiftModal> {
 
   Future<void> _openShift() async {
     if (_submitting) return;
-    final modal = int.tryParse(_openingCtrl.text.trim()) ?? -1;
+    final raw = _openingCtrl.text.trim();
+    final modal = int.tryParse(raw);
+    if (raw.isEmpty || modal == null) {
+      setState(() {
+        _error = null;
+        _fieldErrors = {'modal_awal': 'Modal awal wajib diisi.'};
+      });
+      return;
+    }
     if (modal < 0) {
-      setState(() => _error = 'Modal awal tidak valid.');
+      setState(() {
+        _error = null;
+        _fieldErrors = {'modal_awal': 'Modal awal tidak boleh negatif.'};
+      });
       return;
     }
     setState(() {
       _submitting = true;
       _error = null;
+      _fieldErrors = {};
     });
     try {
       await widget.controller.openShiftAsync(openingCash: modal);
@@ -69,6 +83,14 @@ class _ShiftModalState extends State<ShiftModal> {
           _closedResult = null;
         });
       }
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      final errs = e.flatFieldErrors;
+      setState(() {
+        _submitting = false;
+        _fieldErrors = Map<String, String>.from(errs);
+        _error = errs.containsKey('modal_awal') ? null : e.detailedMessage;
+      });
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -80,14 +102,26 @@ class _ShiftModalState extends State<ShiftModal> {
 
   Future<void> _closeShift() async {
     if (_submitting) return;
-    final actual = int.tryParse(_closingCtrl.text.trim());
-    if (actual == null || actual < 0) {
-      setState(() => _error = 'Masukkan jumlah uang fisik di laci.');
+    final raw = _closingCtrl.text.trim();
+    final actual = int.tryParse(raw);
+    if (raw.isEmpty || actual == null) {
+      setState(() {
+        _error = null;
+        _fieldErrors = {'uang_fisik': 'Masukkan jumlah uang fisik di laci.'};
+      });
+      return;
+    }
+    if (actual < 0) {
+      setState(() {
+        _error = null;
+        _fieldErrors = {'uang_fisik': 'Uang fisik tidak boleh negatif.'};
+      });
       return;
     }
     setState(() {
       _submitting = true;
       _error = null;
+      _fieldErrors = {};
     });
     try {
       final closed = await widget.controller.closeShiftAsync(
@@ -100,6 +134,16 @@ class _ShiftModalState extends State<ShiftModal> {
         _closedResult = closed;
         _closingCtrl.clear();
         _noteCtrl.clear();
+      });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      final errs = e.flatFieldErrors;
+      setState(() {
+        _submitting = false;
+        _fieldErrors = Map<String, String>.from(errs);
+        _error = (errs.containsKey('uang_fisik') || errs.containsKey('catatan'))
+            ? null
+            : e.detailedMessage;
       });
     } catch (e) {
       if (!mounted) return;
@@ -310,12 +354,21 @@ class _ShiftModalState extends State<ShiftModal> {
         TextField(
           key: const ValueKey('input_shift_opening_cash'),
           controller: _openingCtrl,
-          keyboardType: TextInputType.number,
-          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+          keyboardType: const TextInputType.numberWithOptions(signed: true),
+          inputFormatters: [
+            FilteringTextInputFormatter.allow(RegExp(r'[-0-9]')),
+          ],
+          onChanged: (_) {
+            if (_fieldErrors.containsKey('modal_awal')) {
+              setState(() => _fieldErrors.remove('modal_awal'));
+            }
+          },
           onSubmitted: (_) => _openShift(),
           style: PosTheme.numStyle(fontSize: 20, fontWeight: FontWeight.w800),
           decoration: InputDecoration(
             prefixText: 'Rp ',
+            errorText: _fieldErrors['modal_awal'],
+            errorMaxLines: 2,
             filled: true,
             fillColor: PosColors.surfaceSubtle,
             contentPadding: const EdgeInsets.symmetric(
@@ -329,6 +382,14 @@ class _ShiftModalState extends State<ShiftModal> {
             focusedBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(11),
               borderSide: const BorderSide(color: PosColors.primary, width: 1.8),
+            ),
+            errorBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(11),
+              borderSide: const BorderSide(color: PosColors.danger, width: 1.5),
+            ),
+            focusedErrorBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(11),
+              borderSide: const BorderSide(color: PosColors.danger, width: 1.8),
             ),
           ),
         ),
@@ -420,12 +481,21 @@ class _ShiftModalState extends State<ShiftModal> {
         TextField(
           key: const ValueKey('input_shift_closing_cash'),
           controller: _closingCtrl,
-          keyboardType: TextInputType.number,
-          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+          keyboardType: const TextInputType.numberWithOptions(signed: true),
+          inputFormatters: [
+            FilteringTextInputFormatter.allow(RegExp(r'[-0-9]')),
+          ],
+          onChanged: (_) {
+            if (_fieldErrors.containsKey('uang_fisik')) {
+              setState(() => _fieldErrors.remove('uang_fisik'));
+            }
+          },
           style: PosTheme.numStyle(fontSize: 20, fontWeight: FontWeight.w800),
           decoration: InputDecoration(
             prefixText: 'Rp ',
             hintText: 'Masukkan total uang tunai di laci',
+            errorText: _fieldErrors['uang_fisik'],
+            errorMaxLines: 2,
             filled: true,
             fillColor: PosColors.surfaceSubtle,
             contentPadding: const EdgeInsets.symmetric(
@@ -440,15 +510,30 @@ class _ShiftModalState extends State<ShiftModal> {
               borderRadius: BorderRadius.circular(11),
               borderSide: const BorderSide(color: PosColors.primary, width: 1.8),
             ),
+            errorBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(11),
+              borderSide: const BorderSide(color: PosColors.danger, width: 1.5),
+            ),
+            focusedErrorBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(11),
+              borderSide: const BorderSide(color: PosColors.danger, width: 1.8),
+            ),
           ),
         ),
         const SizedBox(height: 10),
         TextField(
           controller: _noteCtrl,
+          onChanged: (_) {
+            if (_fieldErrors.containsKey('catatan')) {
+              setState(() => _fieldErrors.remove('catatan'));
+            }
+          },
           style: const TextStyle(fontSize: 13),
           decoration: InputDecoration(
             isDense: true,
             hintText: 'Catatan tutup shift (opsional)',
+            errorText: _fieldErrors['catatan'],
+            errorMaxLines: 2,
             filled: true,
             fillColor: PosColors.surfaceSubtle,
             contentPadding: const EdgeInsets.symmetric(
@@ -462,6 +547,14 @@ class _ShiftModalState extends State<ShiftModal> {
             focusedBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(10),
               borderSide: const BorderSide(color: PosColors.primary, width: 1.5),
+            ),
+            errorBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: const BorderSide(color: PosColors.danger, width: 1.5),
+            ),
+            focusedErrorBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: const BorderSide(color: PosColors.danger, width: 1.8),
             ),
           ),
         ),

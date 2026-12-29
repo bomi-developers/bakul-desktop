@@ -610,12 +610,26 @@ class _PosScreenState extends State<PosScreen> {
     Product product, {
     required bool editingExisting,
   }) async {
+    if ((product.stock * 1000).round() <= 0) {
+      _controller.showToast(
+        'Stok "${product.name}" habis di kios ini',
+        isError: true,
+      );
+      return;
+    }
     final existing = _controller.findCartItem(product.id);
+    final maxAllowedKg = editingExisting
+        ? product.stock
+        : (product.stock - (existing?.qty ?? 0)).clamp(0.0, product.stock);
+    final initialKg = editingExisting
+        ? (existing?.qty ?? 0.5)
+        : (maxAllowedKg > 0 && maxAllowedKg < 0.5 ? maxAllowedKg : 0.5);
     final result = await showPosModal<WeightSelectionResult>(
       context: context,
       builder: (_) => WeightModal(
         product: product,
-        initialKg: editingExisting ? (existing?.qty ?? 0.5) : 0.5,
+        initialKg: initialKg,
+        maxAllowedKg: maxAllowedKg,
       ),
     );
     if (result != null) {
@@ -871,8 +885,10 @@ class _PosScreenState extends State<PosScreen> {
                 label: 'Batal (Esc)',
                 onTap: () => Navigator.of(ctx).pop(false),
               ),
-              PosPrimaryBtn(
+              PosDangerBtn(
+                key: const ValueKey('btn_confirm_clear_cart'),
                 label: 'Kosongkan (Enter)',
+                icon: Icons.delete_outline_rounded,
                 onTap: () => Navigator.of(ctx).pop(true),
               ),
             ],

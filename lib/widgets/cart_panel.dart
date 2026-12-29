@@ -375,10 +375,18 @@ class _CartPanelState extends State<CartPanel> {
                             ctrl.lastAddedProductId == item.productId;
                         final isSelected =
                             ctrl.selectedCartItem?.productId == item.productId;
+                        final stock = ctrl.findProduct(item.productId)?.stock;
+                        final canIncrement = stock == null
+                            ? true
+                            : (item.isWeighted
+                                ? (item.qty * 1000).round() <
+                                    (stock * 1000).round()
+                                : item.qty.round() < stock.floor());
                         return _CartItemTile(
                           item: item,
                           highlighted: isHighlighted,
                           selected: isSelected,
+                          canIncrement: canIncrement,
                           onSelect: () =>
                               ctrl.selectCartProduct(item.productId),
                           onAdjustUnit: (delta) =>
@@ -738,6 +746,7 @@ class _CartItemTile extends StatelessWidget {
   final CartItem item;
   final bool highlighted;
   final bool selected;
+  final bool canIncrement;
   final VoidCallback onSelect;
   final ValueChanged<int> onAdjustUnit;
   final ValueChanged<double> onAdjustWeight;
@@ -748,6 +757,7 @@ class _CartItemTile extends StatelessWidget {
     required this.item,
     required this.highlighted,
     required this.selected,
+    required this.canIncrement,
     required this.onSelect,
     required this.onAdjustUnit,
     required this.onAdjustWeight,
@@ -891,9 +901,12 @@ class _CartItemTile extends StatelessWidget {
                       ),
                       const SizedBox(width: 5),
                       _StepSquareBtn(
+                        key: ValueKey('btn_cart_plus_${item.productId}'),
                         label: '+',
-                        tooltip: 'Tambah 250g',
-                        onTap: () => onAdjustWeight(0.25),
+                        tooltip: canIncrement
+                            ? 'Tambah 250g'
+                            : 'Mencapai batas stok kios',
+                        onTap: canIncrement ? () => onAdjustWeight(0.25) : null,
                       ),
                     ],
                   )
@@ -909,6 +922,7 @@ class _CartItemTile extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         _QtyStepperBtn(
+                          key: ValueKey('btn_cart_minus_${item.productId}'),
                           label: '−',
                           onTap: () => onAdjustUnit(-1),
                         ),
@@ -925,8 +939,12 @@ class _CartItemTile extends StatelessWidget {
                           ),
                         ),
                         _QtyStepperBtn(
+                          key: ValueKey('btn_cart_plus_${item.productId}'),
                           label: '+',
-                          onTap: () => onAdjustUnit(1),
+                          tooltip: canIncrement
+                              ? 'Tambah 1 ${item.unit}'
+                              : 'Mencapai batas stok kios',
+                          onTap: canIncrement ? () => onAdjustUnit(1) : null,
                         ),
                       ],
                     ),
@@ -951,9 +969,10 @@ class _CartItemTile extends StatelessWidget {
 class _StepSquareBtn extends StatelessWidget {
   final String label;
   final String tooltip;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   const _StepSquareBtn({
+    super.key,
     required this.label,
     required this.tooltip,
     required this.onTap,
@@ -961,10 +980,13 @@ class _StepSquareBtn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final enabled = onTap != null;
     return Tooltip(
       message: tooltip,
       child: MouseRegion(
-        cursor: SystemMouseCursors.click,
+        cursor: enabled
+            ? SystemMouseCursors.click
+            : SystemMouseCursors.forbidden,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: onTap,
@@ -972,17 +994,22 @@ class _StepSquareBtn extends StatelessWidget {
             width: 26,
             height: 26,
             decoration: BoxDecoration(
-              color: PosColors.surface,
+              color: enabled ? PosColors.surface : PosColors.surfaceSubtle,
               borderRadius: BorderRadius.circular(7),
-              border: Border.all(color: PosColors.borderStrong),
+              border: Border.all(
+                color: enabled ? PosColors.borderStrong : PosColors.border,
+              ),
             ),
             alignment: Alignment.center,
             child: Text(
               label,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 14,
                 fontWeight: FontWeight.w700,
                 height: 1,
+                color: enabled
+                    ? PosColors.text
+                    : PosColors.textMuted.withValues(alpha: 0.45),
               ),
             ),
           ),
@@ -994,34 +1021,50 @@ class _StepSquareBtn extends StatelessWidget {
 
 class _QtyStepperBtn extends StatelessWidget {
   final String label;
-  final VoidCallback onTap;
+  final String? tooltip;
+  final VoidCallback? onTap;
 
-  const _QtyStepperBtn({required this.label, required this.onTap});
+  const _QtyStepperBtn({
+    super.key,
+    required this.label,
+    this.tooltip,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
+    final enabled = onTap != null;
+    final btn = MouseRegion(
+      cursor: enabled
+          ? SystemMouseCursors.click
+          : SystemMouseCursors.forbidden,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
-        child: SizedBox(
+        child: Container(
           width: 28,
           height: 28,
+          color: enabled ? Colors.transparent : PosColors.surfaceSubtle,
           child: Center(
             child: Text(
               label,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 15,
                 fontWeight: FontWeight.w700,
                 height: 1,
-                color: PosColors.text,
+                color: enabled
+                    ? PosColors.text
+                    : PosColors.textMuted.withValues(alpha: 0.45),
               ),
             ),
           ),
         ),
       ),
     );
+    if (tooltip != null && tooltip!.isNotEmpty) {
+      return Tooltip(message: tooltip!, child: btn);
+    }
+    return btn;
   }
 }
 

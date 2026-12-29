@@ -275,6 +275,30 @@ class ShortcutCombo {
     return parts.join('+');
   }
 
+  Map<String, dynamic> toJson() => {
+        'keyId': key.keyId,
+        'ctrl': ctrl,
+        'alt': alt,
+        'shift': shift,
+      };
+
+  static ShortcutCombo? fromJson(Map<String, dynamic> json) {
+    final rawKeyId = json['keyId'];
+    final keyId = rawKeyId is int
+        ? rawKeyId
+        : (rawKeyId is num ? rawKeyId.toInt() : null);
+    if (keyId == null || keyId <= 0) return null;
+    final key =
+        LogicalKeyboardKey.findKeyByKeyId(keyId) ?? LogicalKeyboardKey(keyId);
+    if (isModifierOnlyKey(key)) return null;
+    return ShortcutCombo(
+      key,
+      ctrl: json['ctrl'] == true,
+      alt: json['alt'] == true,
+      shift: json['shift'] == true,
+    );
+  }
+
   static bool isModifierOnlyKey(LogicalKeyboardKey key) {
     return key == LogicalKeyboardKey.controlLeft ||
         key == LogicalKeyboardKey.controlRight ||

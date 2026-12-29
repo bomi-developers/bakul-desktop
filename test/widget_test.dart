@@ -191,11 +191,14 @@ void main() {
       expect(find.textContaining('Transaksi Hari Ini'), findsNothing);
       expect(find.text('Hari Ini'), findsOneWidget);
 
-      // 8. Account Modal -> Logout -> Login as Admin -> Daily Report shows Cashier filter
+      // 8. Account Modal -> Logout (with destructive confirmation dialog) -> Login as Admin -> Daily Report shows Cashier filter
       await tester.tap(find.byKey(const ValueKey('btn_topbar_account')));
       await tester.pump(const Duration(milliseconds: 200));
       expect(find.text('Akun Saya'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('btn_account_logout')));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('Keluar dari Akun?'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('btn_confirm_logout')));
       await tester.pump(const Duration(milliseconds: 200));
       expect(find.text('Masuk ke Kasir Kios'), findsOneWidget);
 

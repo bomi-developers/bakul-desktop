@@ -37,6 +37,8 @@ class _ProductFormModalState extends State<ProductFormModal> {
   String _localFilePath = '';
   bool _pickingFile = false;
   bool _saving = false;
+  Map<String, String> _serverErrors = {};
+  String? _generalError;
 
   bool get _isEditing => widget.editProduct != null;
 
@@ -107,13 +109,38 @@ class _ProductFormModalState extends State<ProductFormModal> {
     super.dispose();
   }
 
+  void _clearServerError(List<String> keys) {
+    if (keys.any(_serverErrors.containsKey) || _generalError != null) {
+      setState(() {
+        for (final k in keys) {
+          _serverErrors.remove(k);
+        }
+        if (_serverErrors.isEmpty) _generalError = null;
+      });
+    }
+  }
+
+  String? _firstServerError(List<String> keys) {
+    for (final k in keys) {
+      final err = _serverErrors[k];
+      if (err != null && err.isNotEmpty) return err;
+    }
+    return null;
+  }
+
   Future<void> _submit() async {
     if (_saving) return;
+    setState(() {
+      _serverErrors = {};
+      _generalError = null;
+    });
     if (!_formKey.currentState!.validate()) return;
     final price = int.tryParse(_priceCtrl.text.trim()) ?? 0;
-    if (price <= 0) return;
+    if (price < 100) return;
 
     setState(() => _saving = true);
+    String? errMsg;
+    Map<String, String> fieldErrs = const {};
     final ok = await widget.controller.saveProductAsync(
       editId: widget.editProduct?.id,
       barcode: _barcodeCtrl.text.trim(),
@@ -124,20 +151,34 @@ class _ProductFormModalState extends State<ProductFormModal> {
       price: price,
       sku: _skuCtrl.text.trim(),
       image: _effectiveImage,
+      onValidationError: (msg, errs) {
+        errMsg = msg;
+        fieldErrs = errs;
+      },
     );
 
     if (!mounted) return;
-    setState(() => _saving = false);
     if (ok) {
       Navigator.of(context).pop();
+      return;
     }
+    setState(() {
+      _saving = false;
+      _serverErrors = Map<String, String>.from(fieldErrs);
+      _generalError = fieldErrs.isEmpty ? errMsg : null;
+    });
   }
 
-  InputDecoration _fieldDecoration({required String hint}) {
+  InputDecoration _fieldDecoration({
+    required String hint,
+    String? errorText,
+  }) {
     return InputDecoration(
       isDense: true,
       hintText: hint,
       hintStyle: const TextStyle(color: PosColors.textMuted, fontSize: 13),
+      errorText: errorText,
+      errorMaxLines: 2,
       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
       filled: true,
       fillColor: PosColors.surface,
@@ -151,11 +192,11 @@ class _ProductFormModalState extends State<ProductFormModal> {
       ),
       errorBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(10),
-        borderSide: const BorderSide(color: PosColors.danger, width: 1.4),
+        borderSide: const BorderSide(color: PosColors.danger, width: 1.5),
       ),
       focusedErrorBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(10),
-        borderSide: const BorderSide(color: PosColors.danger, width: 1.6),
+        borderSide: const BorderSide(color: PosColors.danger, width: 1.8),
       ),
     );
   }
@@ -175,13 +216,35 @@ class _ProductFormModalState extends State<ProductFormModal> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (_generalError != null) ...[
+              Container(
+                padding: const EdgeInsets.all(10),
+                margin: const EdgeInsets.only(bottom: 12),
+                decoration: BoxDecoration(
+                  color: PosColors.dangerSoft,
+                  borderRadius: BorderRadius.circular(9),
+                  border: Border.all(color: PosColors.dangerBorder),
+                ),
+                child: Text(
+                  _generalError!,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: PosColors.danger,
+                  ),
+                ),
+              ),
+            ],
             _FieldLabel('Barcode Produk (opsional, otomatis jika kosong)'),
             const SizedBox(height: 5),
             TextFormField(
+              key: const ValueKey('input_product_barcode'),
               controller: _barcodeCtrl,
+              onChanged: (_) => _clearServerError(const ['barcode']),
               style: PosTheme.monoStyle(fontSize: 13),
               decoration: _fieldDecoration(
                 hint: 'Scan barcode kemasan atau kosongkan untuk otomatis',
+                errorText: _firstServerError(const ['barcode']),
               ),
             ),
             const SizedBox(height: 12),
@@ -189,12 +252,15 @@ class _ProductFormModalState extends State<ProductFormModal> {
             _FieldLabel('Nama Produk *'),
             const SizedBox(height: 5),
             TextFormField(
+              key: const ValueKey('input_product_name'),
               controller: _nameCtrl,
+              onChanged: (_) => _clearServerError(const ['nama']),
               validator: (v) =>
                   (v == null || v.trim().isEmpty) ? 'Nama produk wajib diisi' : null,
               style: const TextStyle(fontSize: 13.5),
               decoration: _fieldDecoration(
                 hint: 'Contoh: Buncis Segar / Kecap Manis 275ml',
+                errorText: _firstServerError(const ['nama']),
               ),
             ),
             const SizedBox(height: 12),
@@ -315,12 +381,21 @@ class _ProductFormModalState extends State<ProductFormModal> {
                       _FieldLabel('Satuan *'),
                       const SizedBox(height: 5),
                       TextFormField(
+                        key: const ValueKey('input_product_unit'),
                         controller: _unitCtrl,
                         readOnly: _saleType == SaleType.weight,
+                        onChanged: (_) => _clearServerError(
+                          const ['satuan_kecil', 'satuan_besar'],
+                        ),
                         validator: (v) =>
                             (v == null || v.trim().isEmpty) ? 'Wajib diisi' : null,
                         style: const TextStyle(fontSize: 13.5),
-                        decoration: _fieldDecoration(hint: 'pcs / ikat / kg'),
+                        decoration: _fieldDecoration(
+                          hint: 'pcs / ikat / kg',
+                          errorText: _firstServerError(
+                            const ['satuan_kecil', 'satuan_besar'],
+                          ),
+                        ),
                       ),
                     ],
                   ),
@@ -333,16 +408,33 @@ class _ProductFormModalState extends State<ProductFormModal> {
                       _FieldLabel('Harga (Rp) *'),
                       const SizedBox(height: 5),
                       TextFormField(
+                        key: const ValueKey('input_product_price'),
                         controller: _priceCtrl,
-                        keyboardType: TextInputType.number,
-                        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                        keyboardType: const TextInputType.numberWithOptions(
+                          signed: true,
+                        ),
+                        inputFormatters: [
+                          FilteringTextInputFormatter.allow(RegExp(r'[-0-9]')),
+                        ],
+                        onChanged: (_) => _clearServerError(
+                          const ['harga_ritel', 'harga_grosir', 'harga_beli'],
+                        ),
                         validator: (v) {
-                          final n = int.tryParse(v?.trim() ?? '') ?? 0;
+                          final raw = v?.trim() ?? '';
+                          if (raw.isEmpty) return 'Harga wajib diisi';
+                          final n = int.tryParse(raw);
+                          if (n == null) return 'Masukkan angka harga yang valid';
+                          if (n < 0) return 'Harga tidak boleh negatif';
                           if (n < 100) return 'Minimal Rp 100';
                           return null;
                         },
                         style: PosTheme.numStyle(fontSize: 13.5),
-                        decoration: _fieldDecoration(hint: '12000'),
+                        decoration: _fieldDecoration(
+                          hint: '12000',
+                          errorText: _firstServerError(
+                            const ['harga_ritel', 'harga_grosir', 'harga_beli'],
+                          ),
+                        ),
                       ),
                     ],
                   ),

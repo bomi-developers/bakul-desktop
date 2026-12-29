@@ -26,6 +26,7 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _submitting = false;
   bool _loginBtnHovered = false;
   String? _errorMsg;
+  Map<String, String> _fieldErrors = {};
   bool _blockedByRole = false;
 
   // Per-email 429 Retry-After lockout timestamps (matches backend commit 9f0e9c7)
@@ -122,6 +123,7 @@ class _LoginScreenState extends State<LoginScreen> {
       _userCtrl.text = account.identifier;
       _passCtrl.clear();
       _errorMsg = null;
+      _fieldErrors = {};
       _blockedByRole = false;
     });
     _passFocus.requestFocus();
@@ -149,6 +151,7 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() {
       _submitting = true;
       _errorMsg = null;
+      _fieldErrors = {};
       _blockedByRole = false;
     });
 
@@ -164,6 +167,7 @@ class _LoginScreenState extends State<LoginScreen> {
       }
       setState(() {
         _submitting = false;
+        _fieldErrors = Map<String, String>.from(result.fieldErrors);
         _errorMsg = result.errorMessage;
         _blockedByRole = result.blockedByRole;
       });
@@ -581,7 +585,8 @@ class _LoginScreenState extends State<LoginScreen> {
                                                   ],
                                                 ),
                                               ),
-                                            ] else if (_errorMsg != null) ...[
+                                            ] else if (_errorMsg != null &&
+                                                _fieldErrors.isEmpty) ...[
                                               Container(
                                                 padding:
                                                     const EdgeInsets.all(12),
@@ -655,6 +660,15 @@ class _LoginScreenState extends State<LoginScreen> {
                                               focusNode: _userFocus,
                                               textInputAction:
                                                   TextInputAction.next,
+                                              onChanged: (_) {
+                                                if (_fieldErrors
+                                                    .containsKey('email')) {
+                                                  setState(
+                                                    () => _fieldErrors
+                                                        .remove('email'),
+                                                  );
+                                                }
+                                              },
                                               onSubmitted: (_) =>
                                                   _passFocus.requestFocus(),
                                               style: const TextStyle(
@@ -674,6 +688,9 @@ class _LoginScreenState extends State<LoginScreen> {
                                                   color: PosColors.textMuted,
                                                   fontWeight: FontWeight.w400,
                                                 ),
+                                                errorText:
+                                                    _fieldErrors['email'],
+                                                errorMaxLines: 2,
                                                 filled: true,
                                                 fillColor:
                                                     PosColors.surfaceSubtle,
@@ -699,6 +716,23 @@ class _LoginScreenState extends State<LoginScreen> {
                                                     width: 1.8,
                                                   ),
                                                 ),
+                                                errorBorder: OutlineInputBorder(
+                                                  borderRadius:
+                                                      BorderRadius.circular(12),
+                                                  borderSide: const BorderSide(
+                                                    color: PosColors.danger,
+                                                    width: 1.5,
+                                                  ),
+                                                ),
+                                                focusedErrorBorder:
+                                                    OutlineInputBorder(
+                                                  borderRadius:
+                                                      BorderRadius.circular(12),
+                                                  borderSide: const BorderSide(
+                                                    color: PosColors.danger,
+                                                    width: 1.8,
+                                                  ),
+                                                ),
                                               ),
                                             ),
                                             const SizedBox(height: 15),
@@ -720,6 +754,15 @@ class _LoginScreenState extends State<LoginScreen> {
                                               controller: _passCtrl,
                                               focusNode: _passFocus,
                                               obscureText: _obscurePassword,
+                                              onChanged: (_) {
+                                                if (_fieldErrors
+                                                    .containsKey('password')) {
+                                                  setState(
+                                                    () => _fieldErrors
+                                                        .remove('password'),
+                                                  );
+                                                }
+                                              },
                                               onSubmitted: (_) =>
                                                   _submitLogin(),
                                               style: const TextStyle(
@@ -753,6 +796,9 @@ class _LoginScreenState extends State<LoginScreen> {
                                                   color: PosColors.textMuted,
                                                   fontWeight: FontWeight.w400,
                                                 ),
+                                                errorText:
+                                                    _fieldErrors['password'],
+                                                errorMaxLines: 2,
                                                 filled: true,
                                                 fillColor:
                                                     PosColors.surfaceSubtle,
@@ -775,6 +821,23 @@ class _LoginScreenState extends State<LoginScreen> {
                                                       BorderRadius.circular(12),
                                                   borderSide: const BorderSide(
                                                     color: PosColors.primary,
+                                                    width: 1.8,
+                                                  ),
+                                                ),
+                                                errorBorder: OutlineInputBorder(
+                                                  borderRadius:
+                                                      BorderRadius.circular(12),
+                                                  borderSide: const BorderSide(
+                                                    color: PosColors.danger,
+                                                    width: 1.5,
+                                                  ),
+                                                ),
+                                                focusedErrorBorder:
+                                                    OutlineInputBorder(
+                                                  borderRadius:
+                                                      BorderRadius.circular(12),
+                                                  borderSide: const BorderSide(
+                                                    color: PosColors.danger,
                                                     width: 1.8,
                                                   ),
                                                 ),
@@ -1034,200 +1097,211 @@ class _LoginHeroShowcase extends StatelessWidget {
         ),
 
         // Foreground Content
-        Padding(
-          padding: const EdgeInsets.fromLTRB(40, 34, 40, 30),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Spacer(),
-
-              // Headline
-              const Text(
-                'Kasir Modern untuk\nKios Sayur Segar.',
-                style: TextStyle(
-                  fontSize: 33,
-                  fontWeight: FontWeight.w800,
-                  height: 1.16,
-                  letterSpacing: -0.5,
-                  color: Colors.white,
-                ),
+        LayoutBuilder(
+          builder: (context, constraints) => SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(40, 28, 40, 24),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minHeight: (constraints.maxHeight - 52).clamp(0.0, double.infinity),
               ),
-              const SizedBox(height: 12),
-              Text(
-                'Transaksi ritel & timbangan digital lebih cepat dengan barcode scanner, pemantauan stok gudang, dan laporan harian otomatis.',
-                style: TextStyle(
-                  fontSize: 13.5,
-                  height: 1.55,
-                  color: Colors.white.withValues(alpha: 0.82),
-                ),
-              ),
-              const SizedBox(height: 24),
-
-              // Modern Floating Glass POS Preview Visual Card
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.18),
-                  ),
-                ),
+              child: IntrinsicHeight(
                 child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Mini Preview Header
-                    Row(
-                      children: [
-                        Container(
-                          width: 30,
-                          height: 30,
-                          padding: const EdgeInsets.all(4),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(9),
-                          ),
-                          child: Image.asset(
-                            'assets/images/icon-sayur-segar.png',
-                            fit: BoxFit.contain,
-                          ),
+                    const Spacer(),
+
+                    // Headline
+                    const Text(
+                      'Kasir Modern untuk\nKios Sayur Segar.',
+                      style: TextStyle(
+                        fontSize: 33,
+                        fontWeight: FontWeight.w800,
+                        height: 1.16,
+                        letterSpacing: -0.5,
+                        color: Colors.white,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Transaksi ritel & timbangan digital lebih cepat dengan barcode scanner, pemantauan stok gudang, dan laporan harian otomatis.',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        height: 1.55,
+                        color: Colors.white.withValues(alpha: 0.82),
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+
+                    // Modern Floating Glass POS Preview Visual Card
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.18),
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'Kios Sayur Segar',
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w800,
-                                  color: Colors.white,
-                                ),
-                              ),
-                              Text(
-                                'Barcode • Timbangan • Multi-Kios',
-                                style: TextStyle(
-                                  fontSize: 10.5,
-                                  color: Colors.white.withValues(alpha: 0.72),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: (isConnected
-                                    ? const Color(0xFF22C55E)
-                                    : const Color(0xFFEF4444))
-                                .withValues(alpha: 0.22),
-                            borderRadius: BorderRadius.circular(999),
-                            border: Border.all(
-                              color: (isConnected
-                                      ? const Color(0xFF86EFAC)
-                                      : const Color(0xFFFCA5A5))
-                                  .withValues(alpha: 0.45),
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
+                      ),
+                      child: Column(
+                        children: [
+                          // Mini Preview Header
+                          Row(
                             children: [
                               Container(
-                                width: 6,
-                                height: 6,
+                                width: 30,
+                                height: 30,
+                                padding: const EdgeInsets.all(4),
                                 decoration: BoxDecoration(
-                                  color: isConnected
-                                      ? const Color(0xFF4ADE80)
-                                      : const Color(0xFFF87171),
-                                  shape: BoxShape.circle,
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(9),
+                                ),
+                                child: Image.asset(
+                                  'assets/images/icon-sayur-segar.png',
+                                  fit: BoxFit.contain,
                                 ),
                               ),
-                              const SizedBox(width: 5),
-                              Text(
-                                isConnected ? 'Connected' : 'Disconnected',
-                                style: const TextStyle(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: Colors.white,
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text(
+                                      'Kios Sayur Segar',
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                    Text(
+                                      'Barcode • Timbangan • Multi-Kios',
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        color:
+                                            Colors.white.withValues(alpha: 0.72),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: (isConnected
+                                          ? const Color(0xFF22C55E)
+                                          : const Color(0xFFEF4444))
+                                      .withValues(alpha: 0.22),
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(
+                                    color: (isConnected
+                                            ? const Color(0xFF86EFAC)
+                                            : const Color(0xFFFCA5A5))
+                                        .withValues(alpha: 0.45),
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Container(
+                                      width: 6,
+                                      height: 6,
+                                      decoration: BoxDecoration(
+                                        color: isConnected
+                                            ? const Color(0xFF4ADE80)
+                                            : const Color(0xFFF87171),
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 5),
+                                    Text(
+                                      isConnected ? 'Connected' : 'Disconnected',
+                                      style: const TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
                             ],
+                          ),
+                          const SizedBox(height: 12),
+
+                          // Mini Interactive-Look Preview Tiles
+                          const Row(
+                            children: [
+                              Expanded(
+                                child: _GlassMiniStat(
+                                  icon: Icons.scale_rounded,
+                                  accent: Color(0xFFFBBF24),
+                                  label: 'Timbang & Nominal',
+                                  value: 'Kg / Gram / Rp',
+                                ),
+                              ),
+                              SizedBox(width: 9),
+                              Expanded(
+                                child: _GlassMiniStat(
+                                  icon: Icons.warehouse_outlined,
+                                  accent: Color(0xFF86EFAC),
+                                  label: 'Stok Gudang',
+                                  value: 'Pantau & Minta',
+                                ),
+                              ),
+                              SizedBox(width: 9),
+                              Expanded(
+                                child: _GlassMiniStat(
+                                  icon: Icons.keyboard_alt_outlined,
+                                  accent: Color(0xFF93C5FD),
+                                  label: 'Shortcut Kasir',
+                                  value: 'F1 – F12 Siap',
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    const SizedBox(height: 20),
+
+                    // Compact 2x2 Feature Highlights
+                    const Row(
+                      children: [
+                        Expanded(
+                          child: _HeroCheckPill(
+                            icon: Icons.qr_code_scanner_rounded,
+                            label: 'Auto Scan Barcode',
+                          ),
+                        ),
+                        SizedBox(width: 10),
+                        Expanded(
+                          child: _HeroCheckPill(
+                            icon: Icons.receipt_long_rounded,
+                            label: 'Struk Thermal 80mm',
                           ),
                         ),
                       ],
                     ),
+
+                    const Spacer(),
                     const SizedBox(height: 12),
 
-                    // Mini Interactive-Look Preview Tiles
-                    const Row(
-                      children: [
-                        Expanded(
-                          child: _GlassMiniStat(
-                            icon: Icons.scale_rounded,
-                            accent: Color(0xFFFBBF24),
-                            label: 'Timbang & Nominal',
-                            value: 'Kg / Gram / Rp',
-                          ),
-                        ),
-                        SizedBox(width: 9),
-                        Expanded(
-                          child: _GlassMiniStat(
-                            icon: Icons.warehouse_outlined,
-                            accent: Color(0xFF86EFAC),
-                            label: 'Stok Gudang',
-                            value: 'Pantau & Minta',
-                          ),
-                        ),
-                        SizedBox(width: 9),
-                        Expanded(
-                          child: _GlassMiniStat(
-                            icon: Icons.keyboard_alt_outlined,
-                            accent: Color(0xFF93C5FD),
-                            label: 'Shortcut Kasir',
-                            value: 'F1 – F12 Siap',
-                          ),
-                        ),
-                      ],
+                    Text(
+                      'Desktop POS Application • Windows & macOS',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white.withValues(alpha: 0.65),
+                      ),
                     ),
                   ],
                 ),
               ),
-
-              const SizedBox(height: 20),
-
-              // Compact 2x2 Feature Highlights
-              const Row(
-                children: [
-                  Expanded(
-                    child: _HeroCheckPill(
-                      icon: Icons.qr_code_scanner_rounded,
-                      label: 'Auto Scan Barcode',
-                    ),
-                  ),
-                  SizedBox(width: 10),
-                  Expanded(
-                    child: _HeroCheckPill(
-                      icon: Icons.receipt_long_rounded,
-                      label: 'Struk Thermal 80mm',
-                    ),
-                  ),
-                ],
-              ),
-
-              const Spacer(),
-
-              Text(
-                'Desktop POS Application • Windows & macOS',
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
-                  color: Colors.white.withValues(alpha: 0.65),
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       ],

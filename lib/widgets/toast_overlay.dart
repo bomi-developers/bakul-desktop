@@ -94,6 +94,23 @@ class ToastOverlay extends StatelessWidget {
                           ),
                         ),
                       ],
+                      const SizedBox(width: 8),
+                      Tooltip(
+                        message: 'Tutup notifikasi',
+                        child: InkWell(
+                          key: ValueKey('btn_dismiss_toast_${toast.id}'),
+                          onTap: () => onDismiss(toast.id),
+                          borderRadius: BorderRadius.circular(6),
+                          child: Padding(
+                            padding: const EdgeInsets.all(2),
+                            child: Icon(
+                              Icons.close_rounded,
+                              size: 15,
+                              color: Colors.white.withValues(alpha: 0.72),
+                            ),
+                          ),
+                        ),
+                      ),
                     ],
                   ),
                 ),

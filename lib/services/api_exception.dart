@@ -31,6 +31,20 @@ class ApiException implements Exception {
     return null;
   }
 
+  /// Flattens 422 validation errors into `fieldName -> firstErrorMessage`.
+  Map<String, String> get flatFieldErrors {
+    if (fieldErrors.isEmpty) return const {};
+    final out = <String, String>{};
+    for (final entry in fieldErrors.entries) {
+      if (entry.value.isNotEmpty && entry.value.first.trim().isNotEmpty) {
+        out[entry.key] = entry.value.first.trim();
+      }
+    }
+    return out;
+  }
+
+  String? fieldError(String key) => flatFieldErrors[key];
+
   String get detailedMessage {
     final first = firstFieldError;
     if (first != null && first.isNotEmpty && !message.contains(first)) {

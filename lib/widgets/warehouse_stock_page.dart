@@ -542,6 +542,8 @@ class _WarehouseStockRowState extends State<_WarehouseStockRow> {
               children: [
                 Text(
                   '${formatCleanDecimal(p.stock)} ${p.unit}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: PosTheme.numStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w800,
@@ -554,6 +556,8 @@ class _WarehouseStockRowState extends State<_WarehouseStockRow> {
                       : (p.stockStatus == StockStatus.low
                           ? 'Menipis di toko'
                           : 'Aman di toko'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 10.5,
                     color: storeDanger,
@@ -572,6 +576,8 @@ class _WarehouseStockRowState extends State<_WarehouseStockRow> {
               children: [
                 Text(
                   '${formatCleanDecimal(p.warehouseStock)} ${p.unit}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: PosTheme.numStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w800,
@@ -580,6 +586,8 @@ class _WarehouseStockRowState extends State<_WarehouseStockRow> {
                 ),
                 Text(
                   'Min ${formatCleanDecimal(p.warehouseMinStock)} ${p.unit}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     fontSize: 10.5,
                     color: PosColors.textMuted,

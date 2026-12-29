@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import '../../models/pos_models.dart';
+import '../../services/api_exception.dart';
 import '../../state/pos_controller.dart';
 import '../../theme/pos_theme.dart';
 import '../../utils/formatters.dart';
@@ -27,6 +28,7 @@ class _CustomerPickerModalState extends State<CustomerPickerModal> {
   bool _saving = false;
   Customer? _editingCustomer;
   String? _formError;
+  Map<String, String> _fieldErrors = {};
 
   @override
   void dispose() {
@@ -43,6 +45,7 @@ class _CustomerPickerModalState extends State<CustomerPickerModal> {
       _formMode = true;
       _editingCustomer = edit;
       _formError = null;
+      _fieldErrors = {};
       _nameCtrl.text = edit?.name ?? '';
       _phoneCtrl.text = edit?.phone ?? '';
       _addressCtrl.text = edit?.address ?? '';
@@ -55,6 +58,7 @@ class _CustomerPickerModalState extends State<CustomerPickerModal> {
       _formMode = false;
       _editingCustomer = null;
       _formError = null;
+      _fieldErrors = {};
     });
   }
 
@@ -62,13 +66,17 @@ class _CustomerPickerModalState extends State<CustomerPickerModal> {
     if (_saving) return;
     final name = _nameCtrl.text.trim();
     if (name.isEmpty) {
-      setState(() => _formError = 'Nama customer wajib diisi.');
+      setState(() {
+        _formError = null;
+        _fieldErrors = {'nama': 'Nama customer wajib diisi.'};
+      });
       return;
     }
 
     setState(() {
       _saving = true;
       _formError = null;
+      _fieldErrors = {};
     });
     try {
       await widget.controller.saveCustomerAsync(
@@ -80,11 +88,19 @@ class _CustomerPickerModalState extends State<CustomerPickerModal> {
         selectAfterSave: true,
       );
       if (mounted) Navigator.of(context).pop();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      final errs = e.flatFieldErrors;
+      setState(() {
+        _saving = false;
+        _fieldErrors = Map<String, String>.from(errs);
+        _formError = errs.isEmpty ? e.detailedMessage : null;
+      });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _saving = false;
-        _formError = e.toString().replaceFirst('ApiException', '').trim();
+        _formError = e.toString().replaceFirst(RegExp(r'^ApiException\(\d*\):\s*'), '').trim();
       });
     }
   }
@@ -465,8 +481,9 @@ class _CustomerPickerModalState extends State<CustomerPickerModal> {
                                                 onTap: () =>
                                                     Navigator.of(ctx).pop(false),
                                               ),
-                                              PosPrimaryBtn(
+                                              PosDangerBtn(
                                                 label: 'Hapus',
+                                                icon: Icons.delete_outline_rounded,
                                                 onTap: () =>
                                                     Navigator.of(ctx).pop(true),
                                               ),
@@ -536,27 +553,55 @@ class _CustomerPickerModalState extends State<CustomerPickerModal> {
           ),
         ],
         _CustomerInput(
+          key: const ValueKey('input_customer_name'),
           label: 'Nama Customer *',
           hint: 'Contoh: Ibu Dewi / Warung Padang Sederhana',
           controller: _nameCtrl,
+          errorText: _fieldErrors['nama'],
+          onChanged: (_) {
+            if (_fieldErrors.containsKey('nama')) {
+              setState(() => _fieldErrors.remove('nama'));
+            }
+          },
         ),
         const SizedBox(height: 11),
         _CustomerInput(
+          key: const ValueKey('input_customer_phone'),
           label: 'No. HP / WhatsApp',
           hint: 'Contoh: 0812-3456-7890',
           controller: _phoneCtrl,
+          errorText: _fieldErrors['no_hp'],
+          onChanged: (_) {
+            if (_fieldErrors.containsKey('no_hp')) {
+              setState(() => _fieldErrors.remove('no_hp'));
+            }
+          },
         ),
         const SizedBox(height: 11),
         _CustomerInput(
+          key: const ValueKey('input_customer_address'),
           label: 'Alamat',
           hint: 'Contoh: Jl. Pasar Baru No. 25',
           controller: _addressCtrl,
+          errorText: _fieldErrors['alamat'],
+          onChanged: (_) {
+            if (_fieldErrors.containsKey('alamat')) {
+              setState(() => _fieldErrors.remove('alamat'));
+            }
+          },
         ),
         const SizedBox(height: 11),
         _CustomerInput(
+          key: const ValueKey('input_customer_note'),
           label: 'Catatan (Opsional)',
           hint: 'Contoh: Pelanggan tetap harian',
           controller: _noteCtrl,
+          errorText: _fieldErrors['catatan'],
+          onChanged: (_) {
+            if (_fieldErrors.containsKey('catatan')) {
+              setState(() => _fieldErrors.remove('catatan'));
+            }
+          },
           onSubmitted: _saveCustomer,
         ),
       ],
@@ -568,12 +613,17 @@ class _CustomerInput extends StatelessWidget {
   final String label;
   final String hint;
   final TextEditingController controller;
+  final String? errorText;
+  final ValueChanged<String>? onChanged;
   final VoidCallback? onSubmitted;
 
   const _CustomerInput({
+    super.key,
     required this.label,
     required this.hint,
     required this.controller,
+    this.errorText,
+    this.onChanged,
     this.onSubmitted,
   });
 
@@ -593,6 +643,7 @@ class _CustomerInput extends StatelessWidget {
         const SizedBox(height: 5),
         TextField(
           controller: controller,
+          onChanged: onChanged,
           onSubmitted: onSubmitted != null ? (_) => onSubmitted!() : null,
           style: const TextStyle(fontSize: 13.5),
           decoration: InputDecoration(
@@ -602,6 +653,8 @@ class _CustomerInput extends StatelessWidget {
               color: PosColors.textMuted,
               fontSize: 12.5,
             ),
+            errorText: errorText,
+            errorMaxLines: 2,
             filled: true,
             fillColor: PosColors.surfaceSubtle,
             contentPadding: const EdgeInsets.symmetric(
@@ -617,6 +670,20 @@ class _CustomerInput extends StatelessWidget {
               borderSide: const BorderSide(
                 color: PosColors.primary,
                 width: 1.6,
+              ),
+            ),
+            errorBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: const BorderSide(
+                color: PosColors.danger,
+                width: 1.5,
+              ),
+            ),
+            focusedErrorBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: const BorderSide(
+                color: PosColors.danger,
+                width: 1.8,
               ),
             ),
           ),

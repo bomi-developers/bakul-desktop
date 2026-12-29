@@ -33,6 +33,7 @@ class _PaymentModalState extends State<PaymentModal> {
   late final TextEditingController _refCtrl;
   final FocusNode _cashFocus = FocusNode();
   bool _copiedAccount = false;
+  bool _submitting = false;
 
   @override
   void initState() {
@@ -99,10 +100,12 @@ class _PaymentModalState extends State<PaymentModal> {
   }
 
   void _complete() {
+    if (_submitting) return;
     final total = widget.controller.totals.total;
     final cash = int.tryParse(_cashCtrl.text) ?? 0;
     if (_method.isCash && cash < total) return;
 
+    setState(() => _submitting = true);
     widget.controller.setPaymentMethodOption(_method);
     Navigator.of(context).pop(
       PaymentResult(
@@ -292,10 +295,15 @@ class _PaymentModalState extends State<PaymentModal> {
                 ),
                 const SizedBox(height: 7),
                 TextField(
+                  key: const ValueKey('input_payment_cash'),
                   controller: _cashCtrl,
                   focusNode: _cashFocus,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  keyboardType: const TextInputType.numberWithOptions(
+                    signed: true,
+                  ),
+                  inputFormatters: [
+                    FilteringTextInputFormatter.allow(RegExp(r'[-0-9]')),
+                  ],
                   onChanged: (_) => setState(() {}),
                   onSubmitted: (_) {
                     if (canComplete) _complete();
@@ -303,14 +311,21 @@ class _PaymentModalState extends State<PaymentModal> {
                   style: PosTheme.numStyle(
                     fontSize: 22,
                     fontWeight: FontWeight.w800,
+                    color: diff < 0 ? PosColors.danger : PosColors.text,
                   ),
                   decoration: InputDecoration(
                     prefixText: 'Rp ',
-                    prefixStyle: const TextStyle(
+                    prefixStyle: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w700,
-                      color: PosColors.textMuted,
+                      color: diff < 0 ? PosColors.danger : PosColors.textMuted,
                     ),
+                    errorText: cashReceived < 0
+                        ? 'Nominal uang diterima tidak boleh negatif.'
+                        : (diff < 0
+                            ? 'Nominal kurang ${formatRupiah(diff.abs())} dari total tagihan.'
+                            : null),
+                    errorMaxLines: 2,
                     contentPadding: const EdgeInsets.symmetric(
                       horizontal: 16,
                       vertical: 14,
@@ -326,6 +341,20 @@ class _PaymentModalState extends State<PaymentModal> {
                       borderRadius: BorderRadius.circular(12),
                       borderSide: const BorderSide(
                         color: PosColors.primary,
+                        width: 2,
+                      ),
+                    ),
+                    errorBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(
+                        color: PosColors.danger,
+                        width: 2,
+                      ),
+                    ),
+                    focusedErrorBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(
+                        color: PosColors.danger,
                         width: 2,
                       ),
                     ),
@@ -569,8 +598,10 @@ class _PaymentModalState extends State<PaymentModal> {
               onTap: () => Navigator.of(context).pop(),
             ),
             PosPrimaryBtn(
-              label: 'Selesaikan & Cetak Struk (F2)',
-              onTap: canComplete ? _complete : null,
+              label: _submitting
+                  ? 'Menyimpan...'
+                  : 'Selesaikan & Cetak Struk (F2)',
+              onTap: (canComplete && !_submitting) ? _complete : null,
             ),
           ],
         ),

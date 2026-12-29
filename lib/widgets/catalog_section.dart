@@ -157,99 +157,102 @@ class _CatalogSectionState extends State<CatalogSection> {
           const SizedBox(height: 14),
 
           // Category Tabs (click-stepped with < and > buttons when overflowing, no drag-scroll) + Meta Toolbar
-          Row(
-            children: [
-              Expanded(
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    final dir = Directionality.of(context);
-                    const gap = 8.0;
-                    const arrowSpace = 30.0 + 6.0; // button width + gap
-                    final widths = [
-                      for (final cat in kCategories)
-                        _measureCategoryPillWidth(
-                          cat.label,
-                          controller.countForCategory(cat.id),
-                          dir,
-                        ),
-                    ];
-                    final totalWidth = widths.fold<double>(
-                          0,
-                          (sum, w) => sum + w,
-                        ) +
-                        gap * (kCategories.length - 1);
-                    final needsArrows = totalWidth > constraints.maxWidth;
+          LayoutBuilder(
+            builder: (context, toolbarConstraints) {
+              final stackToolbar = toolbarConstraints.maxWidth < 660;
+              final categoryStrip = LayoutBuilder(
+                builder: (context, constraints) {
+                  final dir = Directionality.of(context);
+                  const gap = 8.0;
+                  const arrowSpace = 30.0 + 6.0; // button width + gap
+                  final widths = [
+                    for (final cat in kCategories)
+                      _measureCategoryPillWidth(
+                        cat.label,
+                        controller.countForCategory(cat.id),
+                        dir,
+                      ),
+                  ];
+                  final totalWidth = widths.fold<double>(
+                        0,
+                        (sum, w) => sum + w,
+                      ) +
+                      gap * (kCategories.length - 1);
+                  final needsArrows = totalWidth > constraints.maxWidth;
 
-                    if (!needsArrows) {
-                      return Row(
-                        children: [
-                          for (var i = 0; i < kCategories.length; i++) ...[
-                            if (i > 0) const SizedBox(width: gap),
-                            _CategoryPill(
-                              label: kCategories[i].label,
-                              count: controller.countForCategory(
-                                kCategories[i].id,
-                              ),
-                              active:
-                                  controller.activeCategory == kCategories[i].id,
-                              onTap: () =>
-                                  controller.setCategory(kCategories[i].id),
-                            ),
-                          ],
-                        ],
-                      );
-                    }
-
-                    final innerWidth =
-                        (constraints.maxWidth - (arrowSpace * 2)).clamp(
-                      80.0,
-                      double.infinity,
-                    );
-
-                    // Compute max valid start index so the trailing page stays filled
-                    int maxStart = kCategories.length - 1;
-                    double tailUsed = 0;
-                    for (var i = kCategories.length - 1; i >= 0; i--) {
-                      final needed = widths[i] + (tailUsed > 0 ? gap : 0);
-                      if (tailUsed + needed <= innerWidth) {
-                        tailUsed += needed;
-                        maxStart = i;
-                      } else {
-                        break;
-                      }
-                    }
-
-                    final start = _catStartIndex.clamp(0, maxStart);
-                    final visibleIndices = <int>[];
-                    double used = 0;
-                    for (var i = start; i < kCategories.length; i++) {
-                      final needed = widths[i] + (visibleIndices.isEmpty ? 0 : gap);
-                      if (visibleIndices.isEmpty || used + needed <= innerWidth) {
-                        visibleIndices.add(i);
-                        used += needed;
-                      } else {
-                        break;
-                      }
-                    }
-
-                    final canPrev = start > 0;
-                    final canNext = visibleIndices.isNotEmpty &&
-                        visibleIndices.last < kCategories.length - 1;
-
+                  if (!needsArrows) {
                     return Row(
                       children: [
-                        _CategoryScrollArrow(
-                          key: const ValueKey('btn_cat_scroll_left'),
-                          icon: Icons.chevron_left_rounded,
-                          tooltip: 'Kategori sebelumnya',
-                          enabled: canPrev,
-                          onTap: () => setState(
-                            () => _catStartIndex = (start - 1).clamp(0, maxStart),
+                        for (var i = 0; i < kCategories.length; i++) ...[
+                          if (i > 0) const SizedBox(width: gap),
+                          _CategoryPill(
+                            label: kCategories[i].label,
+                            count: controller.countForCategory(
+                              kCategories[i].id,
+                            ),
+                            active:
+                                controller.activeCategory == kCategories[i].id,
+                            onTap: () =>
+                                controller.setCategory(kCategories[i].id),
                           ),
+                        ],
+                      ],
+                    );
+                  }
+
+                  final innerWidth =
+                      (constraints.maxWidth - (arrowSpace * 2)).clamp(
+                    80.0,
+                    double.infinity,
+                  );
+
+                  // Compute max valid start index so the trailing page stays filled
+                  int maxStart = kCategories.length - 1;
+                  double tailUsed = 0;
+                  for (var i = kCategories.length - 1; i >= 0; i--) {
+                    final needed = widths[i] + (tailUsed > 0 ? gap : 0);
+                    if (tailUsed + needed <= innerWidth) {
+                      tailUsed += needed;
+                      maxStart = i;
+                    } else {
+                      break;
+                    }
+                  }
+
+                  final start = _catStartIndex.clamp(0, maxStart);
+                  final visibleIndices = <int>[];
+                  double used = 0;
+                  for (var i = start; i < kCategories.length; i++) {
+                    final needed = widths[i] + (visibleIndices.isEmpty ? 0 : gap);
+                    if (visibleIndices.isEmpty || used + needed <= innerWidth) {
+                      visibleIndices.add(i);
+                      used += needed;
+                    } else {
+                      break;
+                    }
+                  }
+
+                  final canPrev = start > 0;
+                  final canNext = visibleIndices.isNotEmpty &&
+                      visibleIndices.last < kCategories.length - 1;
+
+                  return Row(
+                    children: [
+                      _CategoryScrollArrow(
+                        key: const ValueKey('btn_cat_scroll_left'),
+                        icon: Icons.chevron_left_rounded,
+                        tooltip: 'Kategori sebelumnya',
+                        enabled: canPrev,
+                        onTap: () => setState(
+                          () => _catStartIndex = (start - 1).clamp(0, maxStart),
                         ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: ClipRect(
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: ClipRect(
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            physics: const NeverScrollableScrollPhysics(),
                             child: Row(
                               children: [
                                 for (var j = 0;
@@ -272,41 +275,68 @@ class _CatalogSectionState extends State<CatalogSection> {
                             ),
                           ),
                         ),
-                        const SizedBox(width: 6),
-                        _CategoryScrollArrow(
-                          key: const ValueKey('btn_cat_scroll_right'),
-                          icon: Icons.chevron_right_rounded,
-                          tooltip: 'Kategori berikutnya',
-                          enabled: canNext,
-                          onTap: () => setState(
-                            () => _catStartIndex = (start + 1).clamp(0, maxStart),
-                          ),
+                      ),
+                      const SizedBox(width: 6),
+                      _CategoryScrollArrow(
+                        key: const ValueKey('btn_cat_scroll_right'),
+                        icon: Icons.chevron_right_rounded,
+                        tooltip: 'Kategori berikutnya',
+                        enabled: canNext,
+                        onTap: () => setState(
+                          () => _catStartIndex = (start + 1).clamp(0, maxStart),
                         ),
-                      ],
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(width: 12),
-              Text(
-                '${products.length} produk',
-                style: PosTheme.numStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                  color: PosColors.textSecondary,
-                ),
-              ),
-              const SizedBox(width: 10),
-              _WeightedToggle(
-                value: controller.weightedOnly,
-                onChanged: controller.setWeightedOnly,
-              ),
-              const SizedBox(width: 8),
-              _CatalogRefreshButton(
-                isLoading: controller.isSyncing,
-                onTap: () => controller.refreshKasirDataNow(),
-              ),
-            ],
+                      ),
+                    ],
+                  );
+                },
+              );
+
+              final metaControls = Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '${products.length} produk',
+                    style: PosTheme.numStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: PosColors.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  _WeightedToggle(
+                    value: controller.weightedOnly,
+                    onChanged: controller.setWeightedOnly,
+                  ),
+                  const SizedBox(width: 8),
+                  _CatalogRefreshButton(
+                    isLoading: controller.isSyncing,
+                    onTap: () => controller.refreshKasirDataNow(),
+                  ),
+                ],
+              );
+
+              if (stackToolbar) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    categoryStrip,
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: metaControls,
+                    ),
+                  ],
+                );
+              }
+
+              return Row(
+                children: [
+                  Expanded(child: categoryStrip),
+                  const SizedBox(width: 12),
+                  metaControls,
+                ],
+              );
+            },
           ),
           const SizedBox(height: 14),
 

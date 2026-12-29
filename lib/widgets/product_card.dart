@@ -168,7 +168,7 @@ class _ProductCardState extends State<ProductCard> {
                 ),
               ),
             ),
-            if (p.isWeighted && widget.onOpenWeight != null) ...[
+            if (p.isWeighted && !isEmptyStock && widget.onOpenWeight != null) ...[
               const SizedBox(width: 4),
               _CardMiniButton(
                 icon: Icons.scale_rounded,
@@ -228,82 +228,97 @@ class _ProductCardState extends State<ProductCard> {
       ],
     );
 
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => _hovered.value = true,
-      onExit: (_) => _hovered.value = false,
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: Stack(
-          clipBehavior: Clip.none,
-          children: [
-            ValueListenableBuilder<bool>(
-              valueListenable: _hovered,
-              child: cardContent,
-              builder: (_, isHovered, child) {
-                final kbd = widget.isKeyboardSelected;
-                return DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: kbd
-                        ? const Color(0xFFEAF7F0)
-                        : (inCart
-                            ? const Color(0xFFFBFDFC)
-                            : (isHovered
-                                ? const Color(0xFFFAFDFB)
-                                : PosColors.surface)),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                      color: kbd
-                          ? PosColors.primary
-                          : (isHovered || inCart
-                              ? PosColors.primaryBorder
-                              : PosColors.border),
-                      width: kbd ? 2.5 : 1.5,
-                    ),
-                    boxShadow: kbd
-                        ? [
-                            BoxShadow(
-                              color: PosColors.primary.withValues(alpha: 0.22),
-                              blurRadius: 12,
-                              spreadRadius: 1,
-                            ),
-                          ]
-                        : null,
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(13),
-                    child: child,
-                  ),
-                );
-              },
-            ),
-
-            // Floating Cart Quantity Pill
-            if (inCart)
-              Positioned(
-                top: -8,
-                right: -6,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: PosColors.primary,
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: PosColors.surface, width: 2),
-                  ),
-                  child: Text(
-                    formatCardCartPill(widget.cartItem!),
-                    style: PosTheme.numStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.white,
-                    ),
-                  ),
+    return Tooltip(
+      message: isEmptyStock ? 'Stok habis — tidak dapat dibeli' : '',
+      child: MouseRegion(
+        cursor: isEmptyStock
+            ? SystemMouseCursors.forbidden
+            : SystemMouseCursors.click,
+        onEnter: (_) {
+          if (!isEmptyStock) _hovered.value = true;
+        },
+        onExit: (_) => _hovered.value = false,
+        child: GestureDetector(
+          onTap: isEmptyStock ? null : widget.onTap,
+          child: Opacity(
+            opacity: isEmptyStock ? 0.58 : 1.0,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                ValueListenableBuilder<bool>(
+                  valueListenable: _hovered,
+                  child: cardContent,
+                  builder: (_, isHovered, child) {
+                    final kbd = widget.isKeyboardSelected;
+                    return DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: isEmptyStock
+                            ? PosColors.surfaceSubtle
+                            : (kbd
+                                ? const Color(0xFFEAF7F0)
+                                : (inCart
+                                    ? const Color(0xFFFBFDFC)
+                                    : (isHovered
+                                        ? const Color(0xFFFAFDFB)
+                                        : PosColors.surface))),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: isEmptyStock
+                              ? PosColors.border
+                              : (kbd
+                                  ? PosColors.primary
+                                  : (isHovered || inCart
+                                      ? PosColors.primaryBorder
+                                      : PosColors.border)),
+                          width: !isEmptyStock && kbd ? 2.5 : 1.5,
+                        ),
+                        boxShadow: !isEmptyStock && kbd
+                            ? [
+                                BoxShadow(
+                                  color:
+                                      PosColors.primary.withValues(alpha: 0.22),
+                                  blurRadius: 12,
+                                  spreadRadius: 1,
+                                ),
+                              ]
+                            : null,
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(13),
+                        child: child,
+                      ),
+                    );
+                  },
                 ),
-              ),
-          ],
+
+                // Floating Cart Quantity Pill
+                if (inCart)
+                  Positioned(
+                    top: -8,
+                    right: -6,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: PosColors.primary,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: PosColors.surface, width: 2),
+                      ),
+                      child: Text(
+                        formatCardCartPill(widget.cartItem!),
+                        style: PosTheme.numStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
         ),
       ),
     );
