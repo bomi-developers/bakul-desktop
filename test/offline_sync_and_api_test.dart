@@ -2285,5 +2285,206 @@ void main() {
       expect(queueFile.existsSync(), isTrue);
       expect(await queueFile.readAsString(), '[{"id":"OFF-KEEP"}]');
     });
+
+    test('Invoice number in Cashier matches backend DB format (RTL-YYYYMMDD-00000) online and upgrades cleanly after offline sync', () async {
+      final now = DateTime.now();
+      final ymd =
+          '${now.year.toString().padLeft(4, '0')}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
+
+      var serverOnline = true;
+      var serverIdCounter = 41;
+      final dio = Dio(BaseOptions(baseUrl: 'https://pos.local/api/v1'))
+        ..httpClientAdapter = _FakeHttpAdapter((options) async {
+          if (!serverOnline) {
+            throw DioException(
+              requestOptions: options,
+              type: DioExceptionType.connectionError,
+              message: 'Offline',
+            );
+          }
+          if (options.path.endsWith('/auth/me')) {
+            return ResponseBody.fromString(
+              jsonEncode({
+                'data': {
+                  'id': 2,
+                  'nama': 'Petugas Kasir',
+                  'email': 'kasir@local',
+                  'role': {
+                    'id': 2,
+                    'nama': 'Kasir',
+                    'tipe_lokasi': 'kios',
+                  },
+                  'lokasi': {
+                    'id': 1,
+                    'nama': 'Kios Terminal',
+                    'tipe': 'kios',
+                  },
+                  'permissions': [],
+                },
+              }),
+              200,
+              headers: {
+                Headers.contentTypeHeader: ['application/json'],
+              },
+            );
+          }
+          if (options.method == 'POST' && options.path.endsWith('/penjualan')) {
+            final nextId = ++serverIdCounter;
+            final dbInvoice = 'RTL-$ymd-${nextId.toString().padLeft(5, '0')}';
+            return ResponseBody.fromString(
+              jsonEncode({
+                'data': {
+                  'id': nextId,
+                  'no_invoice': dbInvoice,
+                  'tipe': 'ritel',
+                  'lokasi': {'id': 1, 'nama': 'Kios Terminal', 'tipe': 'kios'},
+                  'customer': null,
+                  'user': {'id': 2, 'nama': 'Petugas Kasir'},
+                  'tanggal': now.toIso8601String(),
+                  'subtotal': 10000,
+                  'diskon': 0,
+                  'total': 10000,
+                  'total_retur': 0,
+                  'dibayar': 10000,
+                  'sisa': 0,
+                  'status': 'lunas',
+                  'detail': [
+                    {
+                      'id': 1,
+                      'barang': {
+                        'id': 101,
+                        'kode': 'SYR-101',
+                        'nama': 'Bayam Segar',
+                        'timbang': false,
+                      },
+                      'nama_satuan': 'ikat',
+                      'per_kg': false,
+                      'jumlah': 2,
+                      'jumlah_kecil': 2,
+                      'harga': 5000,
+                      'subtotal': 10000,
+                      'jumlah_diretur': 0,
+                    },
+                  ],
+                  'pembayaran': [
+                    {
+                      'id': 1,
+                      'metode': {
+                        'id': 1,
+                        'nama': 'Tunai',
+                        'jenis': 'tunai',
+                      },
+                      'user': {'id': 2, 'nama': 'Petugas Kasir'},
+                      'tanggal': now.toIso8601String(),
+                      'jumlah': 10000,
+                      'uang_diterima': 10000,
+                      'kembalian': 0,
+                    },
+                  ],
+                },
+              }),
+              201,
+              headers: {
+                Headers.contentTypeHeader: ['application/json'],
+              },
+            );
+          }
+          return ResponseBody.fromString(
+            jsonEncode({'data': []}),
+            200,
+            headers: {
+              Headers.contentTypeHeader: ['application/json'],
+            },
+          );
+        });
+
+      final client = ApiClient(baseUrl: 'https://pos.local/api/v1', dio: dio);
+      final repo = ApiPosRepository(client: client);
+      final memStorage = MemoryLocalStorage();
+
+      const kios = KiosLocation(
+        id: '1',
+        code: 'KIOS-01',
+        name: 'Kios Terminal',
+        address: '-',
+        phone: '-',
+      );
+      const user = EmployeeUser(
+        id: '2',
+        username: 'kasir',
+        password: '',
+        name: 'Petugas Kasir',
+        email: 'kasir@local',
+        phone: '0812',
+        role: UserRole.kasir,
+        roleName: 'Kasir',
+        boundLocationType: 'kios',
+        boundLocationId: '1',
+        boundLocationName: 'Kios Terminal',
+      );
+      const bayam = Product(
+        id: '101',
+        sku: 'SYR-101',
+        barcode: '899101',
+        plu: '00101',
+        name: 'Bayam Segar',
+        category: 'sayur',
+        saleType: SaleType.unit,
+        unit: 'ikat',
+        price: 5000,
+        stock: 20,
+        warehouseStock: 50,
+      );
+      const tunai = PaymentMethodOption(
+        id: '1',
+        code: 'TUNAI',
+        name: 'Tunai',
+        isCash: true,
+      );
+
+      await memStorage.saveSession(token: 'tok-inv', user: user, activeKios: kios);
+      await memStorage.saveKiosList(const [kios]);
+      await memStorage.savePaymentMethods(const [tunai]);
+      await memStorage.saveProductsForKios('1', const [bayam]);
+
+      final ctrl = PosController(repository: repo, storage: memStorage);
+      addTearDown(ctrl.dispose);
+      await ctrl.initialize();
+
+      // 1. Cart header shows DB-aligned format (not POS-0001)
+      expect(ctrl.currentOrderCode, 'RTL-$ymd (Auto)');
+
+      // 2. Online checkout -> immediately returns official DB no_invoice RTL-YYYYMMDD-00042!
+      ctrl.addProductToCart(bayam, qty: 2);
+      final onlineTrx = await ctrl.completeSaleAsync(
+        method: tunai,
+        paidAmount: 10000,
+      );
+      expect(onlineTrx, isNotNull);
+      expect(onlineTrx!.id, 'RTL-$ymd-00042');
+      expect(onlineTrx.isUnsynced, isFalse);
+      expect(onlineTrx.serverId, 42);
+
+      // 3. Offline checkout -> provisional RTL-YYYYMMDD-OFFxx -> upgrades to RTL-YYYYMMDD-00043 upon sync
+      serverOnline = false;
+      ctrl.setConnectionStatus(ConnectionStatus.offline);
+      ctrl.addProductToCart(bayam, qty: 2);
+      final offlineTrx = await ctrl.completeSaleAsync(
+        method: tunai,
+        paidAmount: 10000,
+      );
+      expect(offlineTrx, isNotNull);
+      expect(offlineTrx!.id, startsWith('RTL-$ymd-OFF'));
+      expect(offlineTrx.isUnsynced, isTrue);
+
+      serverOnline = true;
+      ctrl.setConnectionStatus(ConnectionStatus.online);
+      await ctrl.syncPendingQueueNow(showFeedback: false);
+
+      final upgraded = ctrl.resolveLatestTransaction(offlineTrx);
+      expect(upgraded.id, 'RTL-$ymd-00043');
+      expect(upgraded.isUnsynced, isFalse);
+      expect(upgraded.serverId, 43);
+    });
   });
 }

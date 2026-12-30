@@ -48,6 +48,7 @@ class SyncEngine {
   DateTime? _lastMasterRefreshAt;
   int _masterRefreshMinutes = ApiConfig.defaultMasterRefreshMinutes;
   bool _isFlushing = false;
+  Future<SyncFlushResult>? _activeFlushFuture;
   bool _isRefreshingMaster = false;
   bool _isAuthenticated = false;
   String? _activeKiosId;
@@ -267,7 +268,41 @@ class SyncEngine {
   }
 
   /// Flushes offline customer queue and then pending transaction queue in FIFO order.
+  /// If a flush is already in progress, waits for it to finish and performs a follow-up
+  /// pass if new pending items were enqueued while the previous flush was running.
   Future<SyncFlushResult> flushQueue() async {
+    if (_disposed || !_isAuthenticated) {
+      return SyncFlushResult(remainingPending: pendingCount);
+    }
+    final inProgress = _activeFlushFuture;
+    if (inProgress != null) {
+      final prev = await inProgress;
+      if (_disposed ||
+          !_isAuthenticated ||
+          prev.offlineDetected ||
+          prev.unauthorizedDetected ||
+          (pendingCount == 0 &&
+              _pendingCustomers.isEmpty &&
+              _pendingRequests.isEmpty)) {
+        return prev;
+      }
+      if (_activeFlushFuture != null) {
+        return _activeFlushFuture!;
+      }
+    }
+
+    final future = _runFlushPass();
+    _activeFlushFuture = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_activeFlushFuture, future)) {
+        _activeFlushFuture = null;
+      }
+    }
+  }
+
+  Future<SyncFlushResult> _runFlushPass() async {
     if (_disposed || !_isAuthenticated || _isFlushing) {
       return SyncFlushResult(remainingPending: pendingCount);
     }

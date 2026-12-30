@@ -734,15 +734,81 @@ class PosController extends ChangeNotifier {
 
   void _handleTransactionSynced(TransactionRecord synced, String? localId) {
     if (_disposed) return;
+    final normalized = (synced.localId == null && localId != null)
+        ? synced.copyWith(localId: localId)
+        : synced;
+
     // Remove any previous copy with same serverId or localId
+    String? oldProvisionalId;
+    for (final t in _syncedTransactions) {
+      if (localId != null && (t.localId == localId || t.id == localId)) {
+        oldProvisionalId = t.id;
+      }
+    }
     _syncedTransactions.removeWhere(
       (t) =>
-          (synced.serverId != null && t.serverId == synced.serverId) ||
+          (normalized.serverId != null && t.serverId == normalized.serverId) ||
           (localId != null && (t.localId == localId || t.id == localId)),
     );
-    _syncedTransactions.insert(0, synced);
+    _syncedTransactions.insert(0, normalized);
     unawaited(storage.saveCachedTransactions(_syncedTransactions));
+
+    // Sync provisional invoice codes inside local stock mutation logs to official server no_invoice
+    if (localId != null || oldProvisionalId != null) {
+      var logsUpdated = false;
+      for (var i = 0; i < _stockLogs.length; i++) {
+        final log = _stockLogs[i];
+        var updatedNote = log.note;
+        if (oldProvisionalId != null &&
+            oldProvisionalId != normalized.id &&
+            updatedNote.contains(oldProvisionalId)) {
+          updatedNote = updatedNote.replaceAll(oldProvisionalId, normalized.id);
+        }
+        if (localId != null && updatedNote.contains(localId)) {
+          updatedNote = updatedNote.replaceAll(localId, normalized.id);
+        }
+        if (updatedNote != log.note) {
+          _stockLogs[i] = StockMutationLog(
+            id: log.id,
+            timestamp: log.timestamp,
+            productId: log.productId,
+            productName: log.productName,
+            unit: log.unit,
+            isWeighted: log.isWeighted,
+            type: log.type,
+            delta: log.delta,
+            afterStock: log.afterStock,
+            note: updatedNote,
+          );
+          logsUpdated = true;
+        }
+      }
+      if (logsUpdated) {
+        _persistStockLogs();
+      }
+    }
+
     notifyListeners();
+  }
+
+  /// Resolves the latest state of a transaction (e.g. upgrading an offline provisional
+  /// invoice code to the official database `no_invoice` `RTL-YYYYMMDD-00000` once synced).
+  TransactionRecord resolveLatestTransaction(TransactionRecord trx) {
+    final key = trx.localId;
+    if (key != null && key.isNotEmpty) {
+      for (final s in _syncedTransactions) {
+        if (s.localId == key) return s;
+      }
+      for (final p in syncEngine.pendingTransactions) {
+        if (p.localId == key) return p;
+      }
+    }
+    if (trx.serverId != null) {
+      for (final s in _syncedTransactions) {
+        if (s.serverId == trx.serverId) return s;
+      }
+    }
+    return trx;
   }
 
   void _handleTransactionFailed(TransactionRecord failed) {
@@ -969,9 +1035,17 @@ class PosController extends ChangeNotifier {
       )
       .length;
 
-  String get currentOrderCode => repository.isDemoMode
-      ? 'INV-2026-${_trxCounter.toString().padLeft(4, '0')}'
-      : 'POS-${_localOffSeq.toString().padLeft(4, '0')}';
+  String _formatCompactYmd(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}${d.month.toString().padLeft(2, '0')}${d.day.toString().padLeft(2, '0')}';
+
+  /// Preview code shown in Cart & Payment header, matching backend DB format
+  /// (`PenjualanService::buat`: `RTL-YYYYMMDD-00000`, 5-digit server auto-increment ID).
+  String get currentOrderCode {
+    final ymd = _formatCompactYmd(DateTime.now());
+    return repository.isDemoMode
+        ? 'RTL-$ymd-${_trxCounter.toString().padLeft(5, '0')}'
+        : 'RTL-$ymd (Auto)';
+  }
 
   List<({String id, String name})> get knownCashiers {
     final map = <String, String>{};
@@ -2839,7 +2913,8 @@ class PosController extends ChangeNotifier {
 
   /// Saves every sale immediately to the local durable queue (works 100% offline!),
   /// updates local stock optimistically, clears the cart, and triggers background API sync.
-  TransactionRecord? completeSale({
+  /// Builds and persists local sale draft (optimistic stock deduction + cart reset).
+  TransactionRecord? _createLocalSaleDraft({
     required PaymentMethodOption method,
     required int paidAmount,
     String transferReference = '',
@@ -2870,11 +2945,15 @@ class PosController extends ChangeNotifier {
                 phone: '-',
               ));
     final now = DateTime.now();
+    final ymd = _formatCompactYmd(now);
+    final seq = _localOffSeq++;
     final localId =
-        'OFF-${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}-${now.millisecondsSinceEpoch % 100000}-${_localOffSeq++}';
+        'RTL-$ymd-OFF-${now.millisecondsSinceEpoch % 100000}-$seq';
+    // Provisional code uses the same `RTL-YYYYMMDD-...` convention as backend DB
+    // (`PenjualanService::buat`) until server returns the official 5-digit DB ID.
     final provisionalCode = repository.isDemoMode
-        ? currentOrderCode
-        : 'OFF-${(_localOffSeq - 1).toString().padLeft(4, '0')}';
+        ? 'RTL-$ymd-${_trxCounter.toString().padLeft(5, '0')}'
+        : 'RTL-$ymd-OFF${seq.toString().padLeft(2, '0')}';
 
     final trx = TransactionRecord(
       id: provisionalCode,
@@ -2939,6 +3018,21 @@ class PosController extends ChangeNotifier {
     }
 
     resetCurrentCart(silent: true);
+    return trx;
+  }
+
+  /// Synchronous offline-first checkout (used by unit tests & fire-and-forget callers).
+  TransactionRecord? completeSale({
+    required PaymentMethodOption method,
+    required int paidAmount,
+    String transferReference = '',
+  }) {
+    final trx = _createLocalSaleDraft(
+      method: method,
+      paidAmount: paidAmount,
+      transferReference: transferReference,
+    );
+    if (trx == null) return null;
 
     // Enqueue to durable local queue & trigger asynchronous background upload!
     unawaited(
@@ -2959,6 +3053,49 @@ class PosController extends ChangeNotifier {
     }
 
     return trx;
+  }
+
+  /// Online-first checkout with durable offline fallback:
+  /// - Persists to local queue immediately (power-loss safe).
+  /// - When online, awaits server `POST /api/v1/penjualan` so the receipt & printer
+  ///   receive the EXACT official database `no_invoice` (`RTL-YYYYMMDD-00000`) that
+  ///   appears in Laporan Kasir Harian & Web.
+  /// - When offline/unreachable, returns the durable local draft (`RTL-YYYYMMDD-OFFxx`)
+  ///   and auto-syncs once connectivity returns.
+  Future<TransactionRecord?> completeSaleAsync({
+    required PaymentMethodOption method,
+    required int paidAmount,
+    String transferReference = '',
+  }) async {
+    final trx = _createLocalSaleDraft(
+      method: method,
+      paidAmount: paidAmount,
+      transferReference: transferReference,
+    );
+    if (trx == null) return null;
+
+    await syncEngine.enqueueTransaction(
+      trx,
+      triggerImmediateFlush: false,
+    );
+
+    if (_connectionStatus != ConnectionStatus.offline) {
+      await syncEngine.flushQueue();
+    }
+
+    final resolved = resolveLatestTransaction(trx);
+
+    if (resolved.isUnsynced) {
+      showToast(
+        'Transaksi ${resolved.id} disimpan lokal — nomor invoice server akan diperbarui otomatis saat internet aktif',
+      );
+    }
+
+    if (_printerSettings.autoPrintOnCheckout) {
+      unawaited(printReceiptAsync(resolved));
+    }
+
+    return resolved;
   }
 
   // ==================== HISTORY & DAILY REPORT (API + LOCAL FALLBACK) ====================

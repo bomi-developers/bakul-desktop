@@ -4,7 +4,6 @@ import '../services/daily_report_exporter.dart';
 import '../state/pos_controller.dart';
 import '../theme/pos_theme.dart';
 import '../utils/formatters.dart';
-import 'modals/desktop_date_time_picker.dart';
 import 'modals/modal_shell.dart';
 import 'modals/report_print_preview_modal.dart';
 import 'smooth_scroll_view.dart';
@@ -24,32 +23,6 @@ class DailyReportPage extends StatefulWidget {
 }
 
 class _DailyReportPageState extends State<DailyReportPage> {
-  static const List<String> _shortWeekdays = [
-    'Sen',
-    'Sel',
-    'Rab',
-    'Kam',
-    'Jum',
-    'Sab',
-    'Min',
-  ];
-  static const List<String> _monthsFull = [
-    'Januari',
-    'Februari',
-    'Maret',
-    'April',
-    'Mei',
-    'Juni',
-    'Juli',
-    'Agustus',
-    'September',
-    'Oktober',
-    'November',
-    'Desember',
-  ];
-
-  late DateTime _selectedDate;
-  late DateTime _stripEndDate; // Rightmost date in the 14-day top calendar strip
   String _selectedCashierId = 'all'; // Only selectable when logged in as Admin
   String? _methodIdFilter;
   bool _exportingExcel = false;
@@ -60,66 +33,20 @@ class _DailyReportPageState extends State<DailyReportPage> {
   @override
   void initState() {
     super.initState();
-    final today = _dayOnly(DateTime.now());
-    _selectedDate = today;
-    _stripEndDate = today;
     _fetchRemoteReport();
   }
 
   void _fetchRemoteReport() {
+    final today = _dayOnly(DateTime.now());
     widget.controller.loadDailyReport(
-      date: _selectedDate,
+      date: today,
       cashierId: _selectedCashierId,
     );
-    widget.controller.refreshSalesHistory(date: _selectedDate);
+    widget.controller.refreshSalesHistory(date: today);
   }
 
   bool _sameDay(DateTime a, DateTime b) =>
       a.year == b.year && a.month == b.month && a.day == b.day;
-
-  void _selectDate(DateTime date) {
-    final today = _dayOnly(DateTime.now());
-    final clean = _dayOnly(date);
-    if (clean.isAfter(today)) return;
-
-    // Ensure selected date is visible in the 14-day calendar strip
-    final stripStart = _stripEndDate.subtract(const Duration(days: 13));
-    DateTime nextEnd = _stripEndDate;
-    if (clean.isBefore(stripStart)) {
-      nextEnd = clean.add(const Duration(days: 6));
-      if (nextEnd.isAfter(today)) nextEnd = today;
-    } else if (clean.isAfter(_stripEndDate)) {
-      nextEnd = clean;
-      if (nextEnd.isAfter(today)) nextEnd = today;
-    }
-
-    setState(() {
-      _selectedDate = clean;
-      _stripEndDate = nextEnd;
-    });
-    _fetchRemoteReport();
-  }
-
-  void _shiftCalendarWeek(int deltaDays) {
-    final today = _dayOnly(DateTime.now());
-    var nextEnd = _stripEndDate.add(Duration(days: deltaDays));
-    if (nextEnd.isAfter(today)) nextEnd = today;
-    setState(() => _stripEndDate = nextEnd);
-  }
-
-  Future<void> _pickDate() async {
-    final today = _dayOnly(DateTime.now());
-    final picked = await showDesktopDatePicker(
-      context: context,
-      initialDate: _selectedDate,
-      firstDate: today.subtract(const Duration(days: 365)),
-      lastDate: today,
-      title: 'Pilih Tanggal Laporan',
-    );
-    if (picked != null && mounted) {
-      _selectDate(picked);
-    }
-  }
 
   Future<void> _exportExcel(DailyReportExportData data) async {
     if (_exportingExcel) return;
@@ -182,20 +109,19 @@ class _DailyReportPageState extends State<DailyReportPage> {
     final ctrl = widget.controller;
     final all = ctrl.transactions;
     final today = _dayOnly(DateTime.now());
-    final isToday = _sameDay(_selectedDate, today);
     final isAdmin = ctrl.isAdmin;
 
-    final selectedIso =
-        '${_selectedDate.year.toString().padLeft(4, '0')}-${_selectedDate.month.toString().padLeft(2, '0')}-${_selectedDate.day.toString().padLeft(2, '0')}';
+    final todayIso =
+        '${today.year.toString().padLeft(4, '0')}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}';
     final remoteReport = (!ctrl.isDemoMode &&
-            ctrl.remoteDailyReport?.tanggal == selectedIso &&
+            ctrl.remoteDailyReport?.tanggal == todayIso &&
             _methodIdFilter == null)
         ? ctrl.remoteDailyReport
         : null;
 
-    // Collect local/synced transactions for selected date
+    // Collect local/synced transactions strictly for today only
     final filteredLocal = all.where((t) {
-      if (!_sameDay(t.timestamp, _selectedDate)) return false;
+      if (!_sameDay(t.timestamp, today)) return false;
       if (isAdmin) {
         if (_selectedCashierId != 'all' && t.cashierId != _selectedCashierId) {
           return false;
@@ -351,9 +277,9 @@ class _DailyReportPageState extends State<DailyReportPage> {
                 'Kasir')
         : ctrl.cashierName;
 
-    // Build export payload for Excel / PDF / Print
+    // Build export payload for Excel / PDF / Print (strictly today only)
     final exportData = DailyReportExportData(
-      date: _selectedDate,
+      date: today,
       kiosName: ctrl.activeKios?.name ?? 'Kios Sayur Segar',
       cashierFilterLabel: cashierLabel,
       totalRevenue: totalRevenue,
@@ -378,27 +304,12 @@ class _DailyReportPageState extends State<DailyReportPage> {
       transactions: filtered,
     );
 
-    // Dates that have transactions in local/synced cache (for calendar dot indicator)
-    final datesWithData = <String>{};
-    for (final t in all) {
-      datesWithData.add(
-        '${t.timestamp.year}-${t.timestamp.month}-${t.timestamp.day}',
-      );
-    }
-
-    // 14-day interactive strip ending at _stripEndDate
-    final stripDays = List<DateTime>.generate(
-      14,
-      (i) => _stripEndDate.subtract(Duration(days: 13 - i)),
-    );
-    final canShiftNext = _stripEndDate.isBefore(today);
-
     return Padding(
       padding: const EdgeInsets.fromLTRB(22, 14, 22, 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // 1. TOP INTERACTIVE CALENDAR BAR + EXPORT (Excel, PDF, Print)
+          // 1. TOP TODAY-ONLY HEADER BAR + EXPORT (Excel, PDF, Print)
           Container(
             padding: const EdgeInsets.fromLTRB(14, 11, 14, 11),
             decoration: BoxDecoration(
@@ -406,341 +317,173 @@ class _DailyReportPageState extends State<DailyReportPage> {
               borderRadius: BorderRadius.circular(14),
               border: Border.all(color: PosColors.border),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+            child: Row(
               children: [
-                // Calendar Header & Action Buttons Row
-                Row(
-                  children: [
-                    // Left: Month label + Date Picker + Hari Ini + Cashier filter
-                    Expanded(
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          children: [
-                            const Icon(
-                              Icons.calendar_month_rounded,
-                              size: 17,
-                              color: PosColors.primary,
-                            ),
-                            const SizedBox(width: 7),
-                            Text(
-                              '${_monthsFull[_selectedDate.month - 1]} ${_selectedDate.year}',
-                              style: const TextStyle(
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w800,
-                                color: PosColors.text,
+                // Left: Fixed Today badge + Cashier filter
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        Container(
+                          key: const ValueKey('badge_report_today_only'),
+                          height: 32,
+                          padding: const EdgeInsets.symmetric(horizontal: 11),
+                          decoration: BoxDecoration(
+                            color: PosColors.primarySoft,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: PosColors.primaryBorder),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.today_rounded,
+                                size: 15,
+                                color: PosColors.primary,
                               ),
-                            ),
-                            const SizedBox(width: 10),
-                            // Date picker trigger (preserves key for tests & lets user pick any date)
-                            MouseRegion(
-                              cursor: SystemMouseCursors.click,
-                              child: GestureDetector(
-                                behavior: HitTestBehavior.opaque,
-                                onTap: _pickDate,
-                                child: Container(
-                                  key: const ValueKey('btn_report_date_picker'),
-                                  height: 32,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: PosColors.surfaceSubtle,
-                                    borderRadius: BorderRadius.circular(8),
-                                    border: Border.all(color: PosColors.border),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Icon(
-                                        Icons.event_outlined,
-                                        size: 14,
-                                        color: PosColors.primary,
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Text(
-                                        formatFullDateId(_selectedDate),
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w700,
-                                          color: PosColors.text,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 4),
-                                      const Icon(
-                                        Icons.keyboard_arrow_down_rounded,
-                                        size: 15,
-                                        color: PosColors.textSecondary,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                            if (!isToday) ...[
                               const SizedBox(width: 6),
-                              _MethodPill(
-                                label: 'Hari Ini',
-                                active: false,
-                                onTap: () => _selectDate(today),
-                              ),
-                            ],
-                            const SizedBox(width: 8),
-
-                            // Admin-Only Cashier Filter Dropdown
-                            if (isAdmin) ...[
-                              Container(
-                                key: const ValueKey(
-                                  'dropdown_report_cashier_filter',
-                                ),
-                                height: 32,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: PosColors.surfaceSubtle,
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(color: PosColors.border),
-                                ),
-                                child: DropdownButtonHideUnderline(
-                                  child: DropdownButton<String>(
-                                    value: _selectedCashierId,
-                                    isDense: true,
-                                    icon: const Icon(
-                                      Icons.keyboard_arrow_down_rounded,
-                                      size: 16,
-                                      color: PosColors.textSecondary,
-                                    ),
-                                    style: const TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w700,
-                                      color: PosColors.text,
-                                    ),
-                                    items: [
-                                      const DropdownMenuItem(
-                                        value: 'all',
-                                        child: Text('Semua Kasir'),
-                                      ),
-                                      ...cashiers.map(
-                                        (c) => DropdownMenuItem(
-                                          value: c.id,
-                                          child: Text(c.name),
-                                        ),
-                                      ),
-                                    ],
-                                    onChanged: (v) {
-                                      if (v != null) {
-                                        setState(() => _selectedCashierId = v);
-                                        _fetchRemoteReport();
-                                      }
-                                    },
-                                  ),
-                                ),
-                              ),
-                            ] else ...[
-                              Container(
-                                height: 32,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: PosColors.primarySoft,
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(
-                                    color: PosColors.primaryBorder,
-                                  ),
-                                ),
-                                alignment: Alignment.center,
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(
-                                      Icons.person_outline_rounded,
-                                      size: 14,
-                                      color: PosColors.primary,
-                                    ),
-                                    const SizedBox(width: 5),
-                                    Text(
-                                      'Kasir: ${ctrl.cashierName}',
-                                      style: const TextStyle(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: PosColors.primaryDark,
-                                      ),
-                                    ),
-                                  ],
+                              Text(
+                                'Hari Ini • ${formatFullDateId(today)}',
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: PosColors.primaryDark,
                                 ),
                               ),
                             ],
-                          ],
+                          ),
                         ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
+                        const SizedBox(width: 8),
 
-                    // Right: Export Excel, Export PDF, Print, Refresh
-                    _ExportActionBtn(
-                      key: const ValueKey('btn_report_export_excel'),
-                      icon: Icons.table_view_rounded,
-                      label: _exportingExcel ? 'Excel...' : 'Excel',
-                      color: const Color(0xFF166534),
-                      bg: const Color(0xFFE6F5EC),
-                      border: const Color(0xFFBBE5CB),
-                      onTap: _exportingExcel
-                          ? null
-                          : () => _exportExcel(exportData),
+                        // Admin-Only Cashier Filter Dropdown
+                        if (isAdmin) ...[
+                          Container(
+                            key: const ValueKey(
+                              'dropdown_report_cashier_filter',
+                            ),
+                            height: 32,
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            decoration: BoxDecoration(
+                              color: PosColors.surfaceSubtle,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: PosColors.border),
+                            ),
+                            child: DropdownButtonHideUnderline(
+                              child: DropdownButton<String>(
+                                value: _selectedCashierId,
+                                isDense: true,
+                                icon: const Icon(
+                                  Icons.keyboard_arrow_down_rounded,
+                                  size: 16,
+                                  color: PosColors.textSecondary,
+                                ),
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: PosColors.text,
+                                ),
+                                items: [
+                                  const DropdownMenuItem(
+                                    value: 'all',
+                                    child: Text('Semua Kasir'),
+                                  ),
+                                  ...cashiers.map(
+                                    (c) => DropdownMenuItem(
+                                      value: c.id,
+                                      child: Text(c.name),
+                                    ),
+                                  ),
+                                ],
+                                onChanged: (v) {
+                                  if (v != null) {
+                                    setState(() => _selectedCashierId = v);
+                                    _fetchRemoteReport();
+                                  }
+                                },
+                              ),
+                            ),
+                          ),
+                        ] else ...[
+                          Container(
+                            height: 32,
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            decoration: BoxDecoration(
+                              color: PosColors.surfaceSubtle,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: PosColors.border),
+                            ),
+                            alignment: Alignment.center,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.person_outline_rounded,
+                                  size: 14,
+                                  color: PosColors.primary,
+                                ),
+                                const SizedBox(width: 5),
+                                Text(
+                                  'Kasir: ${ctrl.cashierName}',
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: PosColors.text,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
-                    const SizedBox(width: 6),
-                    _ExportActionBtn(
-                      key: const ValueKey('btn_report_export_pdf'),
-                      icon: Icons.picture_as_pdf_outlined,
-                      label: _exportingPdf ? 'PDF...' : 'PDF',
-                      color: PosColors.danger,
-                      bg: PosColors.dangerSoft,
-                      border: PosColors.dangerBorder,
-                      onTap:
-                          _exportingPdf ? null : () => _exportPdf(exportData),
-                    ),
-                    const SizedBox(width: 6),
-                    _ExportActionBtn(
-                      key: const ValueKey('btn_report_print'),
-                      icon: Icons.print_outlined,
-                      label: 'Print',
-                      color: const Color(0xFF1D4ED8),
-                      bg: const Color(0xFFEBF0FF),
-                      border: const Color(0xFFBFDBFE),
-                      onTap: () => _openPrintPreview(exportData),
-                    ),
-                    const SizedBox(width: 6),
-                    _ExportActionBtn(
-                      icon: Icons.refresh_rounded,
-                      label: 'Refresh',
-                      color: PosColors.textSecondary,
-                      bg: PosColors.surfaceSubtle,
-                      border: PosColors.border,
-                      onTap: () {
-                        _fetchRemoteReport();
-                        ctrl.simulateRefresh(
-                          label: 'Laporan harian diperbarui',
-                        );
-                      },
-                    ),
-                  ],
+                  ),
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(width: 10),
 
-                // Interactive 14-Day Calendar Strip (Auto-selected Today; click any date to view its data)
-                Row(
-                  children: [
-                    _CalendarArrowBtn(
-                      icon: Icons.chevron_left_rounded,
-                      tooltip: 'Minggu sebelumnya',
-                      onTap: () => _shiftCalendarWeek(-7),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: SizedBox(
-                        height: 54,
-                        child: Row(
-                          children: stripDays.map((day) {
-                            final selected = _sameDay(day, _selectedDate);
-                            final isDayToday = _sameDay(day, today);
-                            final hasData = datesWithData.contains(
-                              '${day.year}-${day.month}-${day.day}',
-                            );
-                            final dayKey =
-                                'cal_day_${day.year}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
-
-                            return Expanded(
-                              child: Padding(
-                                padding:
-                                    const EdgeInsets.symmetric(horizontal: 2.5),
-                                child: MouseRegion(
-                                  cursor: SystemMouseCursors.click,
-                                  child: GestureDetector(
-                                    key: ValueKey(dayKey),
-                                    behavior: HitTestBehavior.opaque,
-                                    onTap: () => _selectDate(day),
-                                    child: AnimatedContainer(
-                                      duration:
-                                          const Duration(milliseconds: 140),
-                                      decoration: BoxDecoration(
-                                        color: selected
-                                            ? PosColors.primary
-                                            : (isDayToday
-                                                ? PosColors.primarySoft
-                                                : PosColors.surfaceSubtle),
-                                        borderRadius: BorderRadius.circular(10),
-                                        border: Border.all(
-                                          color: selected
-                                              ? PosColors.primary
-                                              : (isDayToday
-                                                  ? PosColors.primaryBorder
-                                                  : PosColors.border),
-                                          width: selected ? 1.5 : 1,
-                                        ),
-                                      ),
-                                      child: Column(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.center,
-                                        children: [
-                                          Text(
-                                            _shortWeekdays[day.weekday - 1],
-                                            style: TextStyle(
-                                              fontSize: 10,
-                                              fontWeight: FontWeight.w600,
-                                              color: selected
-                                                  ? Colors.white
-                                                      .withValues(alpha: 0.88)
-                                                  : PosColors.textMuted,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 1),
-                                          Text(
-                                            '${day.day}',
-                                            style: PosTheme.numStyle(
-                                              fontSize: 14,
-                                              fontWeight: FontWeight.w800,
-                                              color: selected
-                                                  ? Colors.white
-                                                  : (isDayToday
-                                                      ? PosColors.primaryDark
-                                                      : PosColors.text),
-                                            ),
-                                          ),
-                                          const SizedBox(height: 2),
-                                          Container(
-                                            width: 5,
-                                            height: 5,
-                                            decoration: BoxDecoration(
-                                              color: hasData
-                                                  ? (selected
-                                                      ? Colors.white
-                                                      : PosColors.emeraldLive)
-                                                  : Colors.transparent,
-                                              shape: BoxShape.circle,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            );
-                          }).toList(),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    _CalendarArrowBtn(
-                      icon: Icons.chevron_right_rounded,
-                      tooltip: 'Minggu berikutnya',
-                      enabled: canShiftNext,
-                      onTap: () => _shiftCalendarWeek(7),
-                    ),
-                  ],
+                // Right: Export Excel, Export PDF, Print, Refresh
+                _ExportActionBtn(
+                  key: const ValueKey('btn_report_export_excel'),
+                  icon: Icons.table_view_rounded,
+                  label: _exportingExcel ? 'Excel...' : 'Excel',
+                  color: const Color(0xFF166534),
+                  bg: const Color(0xFFE6F5EC),
+                  border: const Color(0xFFBBE5CB),
+                  onTap: _exportingExcel ? null : () => _exportExcel(exportData),
+                ),
+                const SizedBox(width: 6),
+                _ExportActionBtn(
+                  key: const ValueKey('btn_report_export_pdf'),
+                  icon: Icons.picture_as_pdf_outlined,
+                  label: _exportingPdf ? 'PDF...' : 'PDF',
+                  color: PosColors.danger,
+                  bg: PosColors.dangerSoft,
+                  border: PosColors.dangerBorder,
+                  onTap: _exportingPdf ? null : () => _exportPdf(exportData),
+                ),
+                const SizedBox(width: 6),
+                _ExportActionBtn(
+                  key: const ValueKey('btn_report_print'),
+                  icon: Icons.print_outlined,
+                  label: 'Print',
+                  color: const Color(0xFF1D4ED8),
+                  bg: const Color(0xFFEBF0FF),
+                  border: const Color(0xFFBFDBFE),
+                  onTap: () => _openPrintPreview(exportData),
+                ),
+                const SizedBox(width: 6),
+                _ExportActionBtn(
+                  icon: Icons.refresh_rounded,
+                  label: 'Refresh',
+                  color: PosColors.textSecondary,
+                  bg: PosColors.surfaceSubtle,
+                  border: PosColors.border,
+                  onTap: () {
+                    _fetchRemoteReport();
+                    ctrl.simulateRefresh(
+                      label: 'Laporan harian diperbarui',
+                    );
+                  },
                 ),
               ],
             ),
@@ -755,11 +498,11 @@ class _DailyReportPageState extends State<DailyReportPage> {
                   icon: Icons.payments_outlined,
                   iconBg: PosColors.primarySoft,
                   iconColor: PosColors.primary,
-                  label: isToday ? 'Total Omzet Hari Ini' : 'Total Omzet',
+                  label: 'Total Omzet Hari Ini',
                   value: formatRupiah(totalRevenue),
                   sub: totalDiscount > 0
                       ? 'Termasuk diskon ${formatRupiah(totalDiscount)}'
-                      : 'Pendapatan bersih periode dipilih',
+                      : 'Pendapatan bersih hari ini',
                   valueColor: PosColors.primary,
                 ),
               ),
@@ -985,9 +728,7 @@ class _DailyReportPageState extends State<DailyReportPage> {
                     child: Row(
                       children: [
                         Text(
-                          isToday
-                              ? 'Transaksi Hari Ini (${filtered.length})'
-                              : 'Transaksi ${formatFullDateId(_selectedDate)} (${filtered.length})',
+                          'Transaksi Hari Ini (${filtered.length})',
                           style: const TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w800,
@@ -1032,24 +773,24 @@ class _DailyReportPageState extends State<DailyReportPage> {
                     color: PosColors.surfaceSubtle,
                     child: const Row(
                       children: [
-                        SizedBox(width: 134, child: _RptColHeader('NO. INVOICE')),
-                        SizedBox(width: 76, child: _RptColHeader('WAKTU')),
+                        SizedBox(width: 184, child: _RptColHeader('NO. INVOICE')),
+                        SizedBox(width: 72, child: _RptColHeader('WAKTU')),
                         Expanded(
                           flex: 3,
                           child: _RptColHeader('PELANGGAN & KASIR'),
                         ),
-                        SizedBox(width: 74, child: _RptColHeader('ITEM')),
-                        SizedBox(width: 134, child: _RptColHeader('METODE')),
+                        SizedBox(width: 66, child: _RptColHeader('ITEM')),
+                        SizedBox(width: 128, child: _RptColHeader('METODE')),
                         SizedBox(
-                          width: 120,
+                          width: 116,
                           child: Align(
                             alignment: Alignment.centerRight,
                             child: _RptColHeader('TOTAL'),
                           ),
                         ),
-                        SizedBox(width: 16),
+                        SizedBox(width: 12),
                         SizedBox(
-                          width: 96,
+                          width: 84,
                           child: Align(
                             alignment: Alignment.centerRight,
                             child: _RptColHeader('STRUK'),
@@ -1063,7 +804,7 @@ class _DailyReportPageState extends State<DailyReportPage> {
                     child: filtered.isEmpty
                         ? Center(
                             child: Text(
-                              'Belum ada transaksi pada ${formatFullDateId(_selectedDate)}',
+                              'Belum ada transaksi hari ini (${formatFullDateId(today)})',
                               style: const TextStyle(
                                 fontSize: 13.5,
                                 color: PosColors.textSecondary,
@@ -1157,55 +898,6 @@ class _ExportActionBtnState extends State<_ExportActionBtn> {
                   ),
                 ),
               ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _CalendarArrowBtn extends StatelessWidget {
-  final IconData icon;
-  final String tooltip;
-  final bool enabled;
-  final VoidCallback onTap;
-
-  const _CalendarArrowBtn({
-    required this.icon,
-    required this.tooltip,
-    this.enabled = true,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: MouseRegion(
-        cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: enabled ? onTap : null,
-          child: Container(
-            width: 30,
-            height: 54,
-            decoration: BoxDecoration(
-              color: enabled ? PosColors.surfaceSubtle : Colors.transparent,
-              borderRadius: BorderRadius.circular(9),
-              border: Border.all(
-                color: enabled
-                    ? PosColors.border
-                    : PosColors.border.withValues(alpha: 0.4),
-              ),
-            ),
-            alignment: Alignment.center,
-            child: Icon(
-              icon,
-              size: 18,
-              color: enabled
-                  ? PosColors.textSecondary
-                  : PosColors.textMuted.withValues(alpha: 0.35),
             ),
           ),
         ),
@@ -1309,33 +1001,37 @@ class _ReportTrxRowState extends State<_ReportTrxRow> {
       child: Row(
         children: [
           SizedBox(
-            width: 134,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  t.id,
-                  overflow: TextOverflow.ellipsis,
-                  style: PosTheme.monoStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                if (t.isCancelled || t.isUnsynced)
+            width: 184,
+            child: Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                   Text(
-                    t.isCancelled ? 'Dibatalkan' : t.syncStatus.label,
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w700,
-                      color: t.isCancelled ? PosColors.danger : PosColors.amber,
+                    t.id,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: PosTheme.monoStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
                     ),
                   ),
-              ],
+                  if (t.isCancelled || t.isUnsynced)
+                    Text(
+                      t.isCancelled ? 'Dibatalkan' : t.syncStatus.label,
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        color: t.isCancelled ? PosColors.danger : PosColors.amber,
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
           SizedBox(
-            width: 76,
+            width: 72,
             child: Text(
               formatTimeId(t.timestamp),
               style: PosTheme.numStyle(
@@ -1372,7 +1068,7 @@ class _ReportTrxRowState extends State<_ReportTrxRow> {
             ),
           ),
           SizedBox(
-            width: 74,
+            width: 66,
             child: Text(
               t.items.isNotEmpty ? '${t.items.length} item' : '-',
               style: PosTheme.numStyle(
@@ -1383,7 +1079,7 @@ class _ReportTrxRowState extends State<_ReportTrxRow> {
             ),
           ),
           SizedBox(
-            width: 134,
+            width: 128,
             child: Align(
               alignment: Alignment.centerLeft,
               child: Container(
@@ -1405,7 +1101,7 @@ class _ReportTrxRowState extends State<_ReportTrxRow> {
             ),
           ),
           SizedBox(
-            width: 120,
+            width: 116,
             child: Text(
               formatRupiah(t.total),
               textAlign: TextAlign.right,
@@ -1416,9 +1112,9 @@ class _ReportTrxRowState extends State<_ReportTrxRow> {
               ),
             ),
           ),
-          const SizedBox(width: 16),
+          const SizedBox(width: 12),
           SizedBox(
-            width: 96,
+            width: 84,
             child: Align(
               alignment: Alignment.centerRight,
               child: PosGhostBtn(

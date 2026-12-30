@@ -20,8 +20,13 @@ class PaymentResult {
 
 class PaymentModal extends StatefulWidget {
   final PosController controller;
+  final Future<TransactionRecord?> Function(PaymentResult result)? onSubmit;
 
-  const PaymentModal({super.key, required this.controller});
+  const PaymentModal({
+    super.key,
+    required this.controller,
+    this.onSubmit,
+  });
 
   @override
   State<PaymentModal> createState() => _PaymentModalState();
@@ -99,7 +104,7 @@ class _PaymentModalState extends State<PaymentModal> {
     );
   }
 
-  void _complete() {
+  Future<void> _complete() async {
     if (_submitting) return;
     final total = widget.controller.totals.total;
     final cash = int.tryParse(_cashCtrl.text) ?? 0;
@@ -107,13 +112,24 @@ class _PaymentModalState extends State<PaymentModal> {
 
     setState(() => _submitting = true);
     widget.controller.setPaymentMethodOption(_method);
-    Navigator.of(context).pop(
-      PaymentResult(
-        method: _method,
-        paidAmount: _method.isCash ? cash : total,
-        transferRef: _refCtrl.text.trim(),
-      ),
+    final paymentResult = PaymentResult(
+      method: _method,
+      paidAmount: _method.isCash ? cash : total,
+      transferRef: _refCtrl.text.trim(),
     );
+
+    if (widget.onSubmit != null) {
+      try {
+        final completed = await widget.onSubmit!(paymentResult);
+        if (!mounted) return;
+        Navigator.of(context).pop(completed);
+      } catch (_) {
+        if (mounted) setState(() => _submitting = false);
+      }
+      return;
+    }
+
+    Navigator.of(context).pop(paymentResult);
   }
 
   IconData _iconForMethod(PaymentMethodOption m) {

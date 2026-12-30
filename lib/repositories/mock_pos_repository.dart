@@ -633,7 +633,10 @@ class MockPosRepository implements PosRepository {
       throw err;
     }
     final serverId = ++_serverIdSeq;
-    final inv = 'INV-2026-${(_invoiceSeq++).toString().padLeft(4, '0')}';
+    final now = DateTime.now();
+    final ymd =
+        '${now.year.toString().padLeft(4, '0')}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
+    final inv = 'RTL-$ymd-${(_invoiceSeq++).toString().padLeft(5, '0')}';
 
     // Deduct mock server stock
     final list = _ensureKiosProducts(draft.kiosId);

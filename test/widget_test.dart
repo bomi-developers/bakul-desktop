@@ -141,10 +141,15 @@ void main() {
       await tester.tap(find.text('Simpan Pengaturan'));
       await tester.pump(const Duration(milliseconds: 200));
 
-      // 8. Daily Report as Kasir -> calendar strip defaults to today, export buttons visible, print preview lets pick paper & margin
+      // 8. Daily Report as Kasir -> strictly today-only (no date picker / multi-day calendar strip), export & print preview visible
       await tester.tap(find.byKey(const ValueKey('nav_daily_report')));
       await tester.pump(const Duration(milliseconds: 200));
-      expect(find.byKey(const ValueKey('btn_report_date_picker')), findsOneWidget);
+      expect(find.byKey(const ValueKey('badge_report_today_only')), findsOneWidget);
+      expect(find.byKey(const ValueKey('btn_report_date_picker')), findsNothing);
+      final yest = DateTime.now().subtract(const Duration(days: 1));
+      final yestKey =
+          'cal_day_${yest.year}-${yest.month.toString().padLeft(2, '0')}-${yest.day.toString().padLeft(2, '0')}';
+      expect(find.byKey(ValueKey(yestKey)), findsNothing);
       expect(find.byKey(const ValueKey('btn_report_export_excel')), findsOneWidget);
       expect(find.byKey(const ValueKey('btn_report_export_pdf')), findsOneWidget);
       expect(find.byKey(const ValueKey('btn_report_print')), findsOneWidget);
@@ -167,31 +172,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 250));
       expect(find.byKey(const ValueKey('modal_report_print_preview')), findsNothing);
 
-      // Open Desktop Date Picker (NOT Android Material DatePicker) & pick 'Kemarin'
-      await tester.tap(find.byKey(const ValueKey('btn_report_date_picker')));
-      await tester.pump(const Duration(milliseconds: 250));
-      expect(find.byKey(const ValueKey('modal_desktop_date_picker')), findsOneWidget);
-      expect(find.text('Select date'), findsNothing);
-      await tester.tap(find.text('Kemarin'));
-      await tester.pump(const Duration(milliseconds: 250));
-      expect(find.byKey(const ValueKey('modal_desktop_date_picker')), findsNothing);
-      expect(find.textContaining('Transaksi Hari Ini'), findsNothing);
-
-      // Return to Today via top calendar strip chip
-      await tester.tap(find.text('Hari Ini'));
-      await tester.pump(const Duration(milliseconds: 200));
-      expect(find.textContaining('Transaksi Hari Ini'), findsOneWidget);
-
-      // Click yesterday in the top calendar strip -> switches away from "Hari Ini" and shows yesterday's data
-      final yest = DateTime.now().subtract(const Duration(days: 1));
-      final yestKey =
-          'cal_day_${yest.year}-${yest.month.toString().padLeft(2, '0')}-${yest.day.toString().padLeft(2, '0')}';
-      await tester.tap(find.byKey(ValueKey(yestKey)));
-      await tester.pump(const Duration(milliseconds: 200));
-      expect(find.textContaining('Transaksi Hari Ini'), findsNothing);
-      expect(find.text('Hari Ini'), findsOneWidget);
-
-      // 8. Account Modal -> Logout (with destructive confirmation dialog) -> Login as Admin -> Daily Report shows Cashier filter
+      // 9. Account Modal -> Logout (with destructive confirmation dialog) -> Login as Admin -> Daily Report shows Cashier filter
       await tester.tap(find.byKey(const ValueKey('btn_topbar_account')));
       await tester.pump(const Duration(milliseconds: 200));
       expect(find.text('Akun Saya'), findsOneWidget);

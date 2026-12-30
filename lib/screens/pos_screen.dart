@@ -644,41 +644,46 @@ class _PosScreenState extends State<PosScreen> {
 
   Future<void> _openPaymentModal() async {
     if (_controller.cart.isEmpty) return;
-    final result = await showPosModal<PaymentResult>(
+    final trx = await showPosModal<TransactionRecord?>(
       context: context,
-      builder: (_) => PaymentModal(controller: _controller),
+      builder: (_) => PaymentModal(
+        controller: _controller,
+        onSubmit: (result) => _controller.completeSaleAsync(
+          method: result.method,
+          paidAmount: result.paidAmount,
+          transferReference: result.transferRef,
+        ),
+      ),
     );
-    if (result != null && mounted) {
-      final trx = _controller.completeSale(
-        method: result.method,
-        paidAmount: result.paidAmount,
-        transferReference: result.transferRef,
-      );
-      if (trx != null) {
-        _openReceiptModal(trx);
-      }
+    if (trx != null && mounted) {
+      _openReceiptModal(trx);
     }
   }
 
   void _openReceiptModal(TransactionRecord trx) {
-    final canAct = !trx.isUnsynced &&
-        !trx.isCancelled &&
-        trx.serverId != null &&
+    final resolvedInitial = _controller.resolveLatestTransaction(trx);
+    final canAct = !resolvedInitial.isUnsynced &&
+        !resolvedInitial.isCancelled &&
+        resolvedInitial.serverId != null &&
         (_controller.canReturnSale || _controller.canCancelSale);
 
     showPosModal<void>(
       context: context,
       builder: (ctx) => ReceiptModal(
-        transaction: trx,
+        transaction: resolvedInitial,
+        controller: _controller,
         printerSettings: _controller.printerSettings,
         onSimulatePrint: () async {
-          await _controller.printReceiptAsync(trx);
+          final latest = _controller.resolveLatestTransaction(resolvedInitial);
+          await _controller.printReceiptAsync(latest);
         },
         onOpenPrinterSettings: _openPrinterSettingsModal,
         onReturnOrCancel: canAct
             ? () {
                 Navigator.of(ctx).pop();
-                _openReturnCancelModal(trx);
+                _openReturnCancelModal(
+                  _controller.resolveLatestTransaction(resolvedInitial),
+                );
               }
             : null,
       ),

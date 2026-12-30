@@ -1,12 +1,14 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import '../../models/pos_models.dart';
+import '../../state/pos_controller.dart';
 import '../../theme/pos_theme.dart';
 import '../../utils/formatters.dart';
 import 'modal_shell.dart';
 
 class ReceiptModal extends StatefulWidget {
   final TransactionRecord transaction;
+  final PosController? controller;
   final PrinterSettings printerSettings;
   final Future<void> Function() onSimulatePrint;
   final VoidCallback? onOpenPrinterSettings;
@@ -15,6 +17,7 @@ class ReceiptModal extends StatefulWidget {
   const ReceiptModal({
     super.key,
     required this.transaction,
+    this.controller,
     this.printerSettings = const PrinterSettings(),
     required this.onSimulatePrint,
     this.onOpenPrinterSettings,
@@ -40,7 +43,18 @@ class _ReceiptModalState extends State<ReceiptModal> {
 
   @override
   Widget build(BuildContext context) {
-    final trx = widget.transaction;
+    final ctrl = widget.controller;
+    if (ctrl != null) {
+      return AnimatedBuilder(
+        animation: ctrl,
+        builder: (context, _) =>
+            _buildModal(context, ctrl.resolveLatestTransaction(widget.transaction)),
+      );
+    }
+    return _buildModal(context, widget.transaction);
+  }
+
+  Widget _buildModal(BuildContext context, TransactionRecord trx) {
     final printerSettings = widget.printerSettings;
     final mono = PosTheme.monoStyle(
       fontSize: 12,
