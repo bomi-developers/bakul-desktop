@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:bakul_desktop/config/api_config.dart';
 import 'package:bakul_desktop/main.dart';
 import 'package:bakul_desktop/models/api_dtos.dart';
 import 'package:bakul_desktop/models/pos_models.dart';
@@ -11,6 +12,7 @@ import 'package:bakul_desktop/services/api_exception.dart';
 import 'package:bakul_desktop/services/daily_report_exporter.dart';
 import 'package:bakul_desktop/services/local_storage.dart';
 import 'package:bakul_desktop/services/printer_service.dart';
+import 'package:bakul_desktop/services/product_image_cache_service.dart';
 import 'package:bakul_desktop/screens/login_screen.dart';
 import 'package:bakul_desktop/state/pos_controller.dart';
 import 'package:bakul_desktop/widgets/modals/customer_picker_modal.dart';
@@ -18,6 +20,7 @@ import 'package:bakul_desktop/widgets/modals/payment_modal.dart';
 import 'package:bakul_desktop/widgets/modals/product_form_modal.dart';
 import 'package:bakul_desktop/widgets/modals/shift_modal.dart';
 import 'package:bakul_desktop/widgets/modals/weight_modal.dart';
+import 'package:bakul_desktop/widgets/product_avatar.dart';
 import 'package:bakul_desktop/widgets/product_card.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
@@ -1719,6 +1722,568 @@ void main() {
 
       // Drain toast timers cleanly
       await tester.pump(const Duration(seconds: 4));
+    });
+  });
+
+  group('Offline-First Product Image Disk Cache & Blur Backdrop Skeleton', () {
+    // Valid 1x1 transparent PNG bytes
+    final samplePngBytes = Uint8List.fromList(const [
+      0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+      0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+      0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+      0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+      0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41,
+      0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+      0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+      0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+      0x42, 0x60, 0x82,
+    ]);
+
+    test('ApiConfig.resolveAssetUrl normalizes relative, localhost, and http backend image URLs', () {
+      const apiBase = 'https://gainful-mistyrose-rail-90.hostingersite.com/api/v1';
+
+      expect(
+        ApiConfig.resolveAssetUrl('/storage/barang/tomat.jpg', apiBaseUrl: apiBase),
+        'https://gainful-mistyrose-rail-90.hostingersite.com/storage/barang/tomat.jpg',
+      );
+      expect(
+        ApiConfig.resolveAssetUrl('storage/barang/tomat.jpg', apiBaseUrl: apiBase),
+        'https://gainful-mistyrose-rail-90.hostingersite.com/storage/barang/tomat.jpg',
+      );
+      expect(
+        ApiConfig.resolveAssetUrl('barang/tomat.jpg', apiBaseUrl: apiBase),
+        'https://gainful-mistyrose-rail-90.hostingersite.com/storage/barang/tomat.jpg',
+      );
+      expect(
+        ApiConfig.resolveAssetUrl(
+          'http://localhost:8000/storage/barang/tomat.jpg',
+          apiBaseUrl: apiBase,
+        ),
+        'https://gainful-mistyrose-rail-90.hostingersite.com/storage/barang/tomat.jpg',
+      );
+      expect(
+        ApiConfig.resolveAssetUrl(
+          'http://gainful-mistyrose-rail-90.hostingersite.com/storage/barang/tomat.jpg',
+          apiBaseUrl: apiBase,
+        ),
+        'https://gainful-mistyrose-rail-90.hostingersite.com/storage/barang/tomat.jpg',
+      );
+      // Local desktop file path remains untouched
+      expect(
+        ApiConfig.resolveAssetUrl('/Users/mac/Pictures/sayur.png', apiBaseUrl: apiBase),
+        '/Users/mac/Pictures/sayur.png',
+      );
+    });
+
+    test('ProductImageCacheService caches downloaded images to disk, serves offline, and rejects non-image HTML', () async {
+      final tempDir = Directory.systemTemp.createTempSync('bakul_img_cache_');
+      addTearDown(() async {
+        await ProductImageCacheService.instance.resetForTest();
+        if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+      });
+
+      var networkHits = 0;
+      final dio = Dio();
+      dio.httpClientAdapter = _FakeHttpAdapter((options) async {
+        networkHits++;
+        if (options.uri.path.endsWith('/tomat.png')) {
+          return ResponseBody.fromBytes(
+            samplePngBytes,
+            200,
+            headers: {
+              Headers.contentTypeHeader: ['image/png'],
+            },
+          );
+        }
+        // Return invalid HTML body for broken URL
+        return ResponseBody.fromString('<html>404</html>', 200);
+      });
+
+      const apiBase = 'https://gainful-mistyrose-rail-90.hostingersite.com/api/v1';
+      await ProductImageCacheService.instance.resetForTest(
+        customDirectory: tempDir,
+        dio: dio,
+        offline: false,
+        apiBaseUrl: apiBase,
+      );
+
+      // 1. Download & cache via relative Laravel storage path
+      final cached = await ProductImageCacheService.instance
+          .getOrFetchImage('/storage/barang/tomat.png');
+      expect(cached, isNotNull);
+      expect(cached!.existsSync(), isTrue);
+      expect(networkHits, 1);
+
+      // 2. Rejects invalid non-image bytes without caching
+      final invalid = await ProductImageCacheService.instance
+          .getOrFetchImage('/storage/barang/broken.png');
+      expect(invalid, isNull);
+
+      // 3. Go offline: already-cached image still returned synchronously with 0 extra hits
+      ProductImageCacheService.instance.setOffline(true);
+      final offlineHit = ProductImageCacheService.instance
+          .getCachedFileSync('/storage/barang/tomat.png');
+      expect(offlineHit, isNotNull);
+      expect(offlineHit!.path, cached.path);
+
+      // 4. Uncached image while offline returns null immediately without hitting network
+      final hitsBefore = networkHits;
+      final uncachedOffline = await ProductImageCacheService.instance
+          .getOrFetchImage('/storage/barang/belum-cache.png');
+      expect(uncachedOffline, isNull);
+      expect(networkHits, hitsBefore);
+    });
+
+    testWidgets('ProductAvatar shows cached image offline, blur backdrop skeleton when uncached offline, and auto-loads on reconnect', (tester) async {
+      final tempDir = Directory.systemTemp.createTempSync('bakul_avatar_test_');
+      addTearDown(() async {
+        await ProductImageCacheService.instance.resetForTest();
+        if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+      });
+
+      final dio = Dio();
+      dio.httpClientAdapter = _FakeHttpAdapter((options) async {
+        return ResponseBody.fromBytes(
+          samplePngBytes,
+          200,
+          headers: {
+            Headers.contentTypeHeader: ['image/png'],
+          },
+        );
+      });
+
+      const apiBase = 'https://gainful-mistyrose-rail-90.hostingersite.com/api/v1';
+      await tester.runAsync(() async {
+        await ProductImageCacheService.instance.resetForTest(
+          customDirectory: tempDir,
+          dio: dio,
+          offline: true,
+          apiBaseUrl: apiBase,
+        );
+      });
+
+      // Case 1: Empty imageUrl -> renders category monogram, NOT blur skeleton
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: ProductAvatar(
+              name: 'Bayam Hijau',
+              category: 'sayur',
+              imageUrl: '',
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.text('BH'), findsOneWidget);
+      expect(find.byKey(const ValueKey('product_avatar_blur_skeleton')), findsNothing);
+
+      // Case 2: Remote image URL while OFFLINE & NOT yet cached -> blur backdrop skeleton
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: ProductAvatar(
+              name: 'Tomat Segar',
+              category: 'sayur',
+              imageUrl: '/storage/barang/tomat-baru.png',
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('product_avatar_blur_skeleton')),
+        findsOneWidget,
+      );
+      expect(find.byType(ImageFiltered), findsOneWidget);
+
+      // Case 3: Network restored -> auto-downloads, caches to disk, and transitions to Image.file
+      await tester.runAsync(() async {
+        ProductImageCacheService.instance.setOffline(false);
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(Image), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('product_avatar_blur_skeleton')),
+        findsNothing,
+      );
+
+      // Case 4: Go back OFFLINE -> still renders from local disk cache (no blur skeleton!)
+      ProductImageCacheService.instance.setOffline(true);
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: ProductAvatar(
+              key: ValueKey('avatar_offline_cached'),
+              name: 'Tomat Segar',
+              category: 'sayur',
+              imageUrl: '/storage/barang/tomat-baru.png',
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.byType(Image), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('product_avatar_blur_skeleton')),
+        findsNothing,
+      );
+    });
+
+    test('Windows shutdown/cold-restart simulation: operational caches & product images survive offline reboot', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      SharedPreferences.setMockInitialValues({});
+
+      final tempDir = Directory.systemTemp.createTempSync('bakul_windows_reboot_');
+      addTearDown(() async {
+        await ProductImageCacheService.instance.resetForTest();
+        if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+      });
+
+      const apiBase = 'https://gainful-mistyrose-rail-90.hostingersite.com/api/v1';
+      var imageNetworkHits = 0;
+      final onlineImgDio = Dio()
+        ..httpClientAdapter = _FakeHttpAdapter((options) async {
+          imageNetworkHits++;
+          return ResponseBody.fromBytes(
+            samplePngBytes,
+            200,
+            headers: {
+              Headers.contentTypeHeader: ['image/png'],
+            },
+          );
+        });
+
+      // === SESSION 1 (before Windows shutdown) ===
+      await ProductImageCacheService.instance.resetForTest(
+        customDirectory: tempDir,
+        dio: onlineImgDio,
+        offline: false,
+        apiBaseUrl: apiBase,
+      );
+      final downloaded = await ProductImageCacheService.instance
+          .getOrFetchImage('/storage/barang/bayam.png');
+      expect(downloaded, isNotNull);
+      expect(imageNetworkHits, 1);
+
+      final storage1 = DiskLocalStorage(customDirectory: tempDir);
+      await storage1.init();
+
+      const kios = KiosLocation(
+        id: '1',
+        code: 'KIOS-01',
+        name: 'Kios Pasar Baru',
+        address: 'Jl. Merdeka',
+        phone: '08123456789',
+      );
+      const warehouse = WarehouseLocation(
+        id: '10',
+        name: 'Gudang Utama',
+        address: 'Jl. Gudang',
+      );
+      const cashier = EmployeeUser(
+        id: '2',
+        username: 'rina',
+        password: '',
+        name: 'Kasir Rina',
+        email: 'rina@bakul.local',
+        phone: '08123456789',
+        role: UserRole.kasir,
+        roleName: 'Kasir',
+        boundLocationType: 'kios',
+        boundLocationId: '1',
+        boundLocationName: 'Kios Pasar Baru',
+      );
+      const product = Product(
+        id: '101',
+        sku: 'SYR-101',
+        barcode: '899000101',
+        plu: '00101',
+        name: 'Bayam Segar',
+        category: 'sayur',
+        saleType: SaleType.unit,
+        unit: 'ikat',
+        price: 5000,
+        stock: 20,
+        warehouseStock: 0,
+        image: 'https://gainful-mistyrose-rail-90.hostingersite.com/storage/barang/bayam.png',
+      );
+
+      await storage1.saveSession(
+        token: 'tok-persist-123',
+        user: cashier,
+        activeKios: kios,
+      );
+      await storage1.saveKiosList(const [kios]);
+      await storage1.saveWarehouseList(const [warehouse]);
+      await storage1.saveProductsForKios('1', const [product]);
+      await storage1.saveWarehouseStock('10', const {'101': 85.0});
+      await storage1.saveDraftCart(
+        DraftCartSnapshot(
+          kiosId: '1',
+          items: const [
+            CartItem(
+              productId: '101',
+              name: 'Bayam Segar',
+              category: 'sayur',
+              image: 'https://gainful-mistyrose-rail-90.hostingersite.com/storage/barang/bayam.png',
+              saleType: SaleType.unit,
+              unit: 'ikat',
+              price: 5000,
+              qty: 3,
+              subtotal: 15000,
+            ),
+          ],
+          discount: const DiscountState(
+            enabled: true,
+            mode: DiscountMode.rp,
+            value: 1000,
+          ),
+          note: 'Titip plastik terpisah',
+          savedAt: DateTime(2026, 12, 30, 9, 0),
+        ),
+      );
+      await storage1.saveStockLogs([
+        StockMutationLog(
+          id: 'LOG-1',
+          timestamp: DateTime(2026, 12, 30, 8, 30),
+          productId: '101',
+          productName: 'Bayam Segar',
+          unit: 'ikat',
+          isWeighted: false,
+          type: StockMutationType.sale,
+          delta: -2,
+          afterStock: 20,
+          note: 'Penjualan TRX-001',
+        ),
+      ]);
+      await storage1.saveShiftHistory([
+        ShiftRecord(
+          id: 7,
+          userId: '2',
+          userName: 'Kasir Rina',
+          lokasiId: '1',
+          lokasiName: 'Kios Pasar Baru',
+          openedAt: DateTime(2026, 12, 30, 7, 0),
+          openingCash: 250000,
+        ),
+      ]);
+      await storage1.saveCashExpenses([
+        CashExpenseRecord(
+          id: 9,
+          date: '2026-12-30',
+          categoryId: '1',
+          categoryName: 'Plastik & Kemasan',
+          amount: 18000,
+          description: 'Kantong kresek',
+          paymentMethodName: 'Tunai',
+          userName: 'Kasir Rina',
+          recordedAt: DateTime(2026, 12, 30, 8, 15),
+        ),
+      ]);
+      await storage1.saveOpnameHistory([
+        OpnameRecord(
+          id: 4,
+          noOpname: 'OPN-20261230-001',
+          date: DateTime(2026, 12, 30, 8, 0),
+          lokasiName: 'Kios Pasar Baru',
+          userName: 'Kasir Rina',
+          note: 'Cek pagi',
+          valueDiff: -5000,
+        ),
+      ]);
+      await storage1.saveCachedDailyReport(
+        CachedDailyReportSnapshot(
+          key: '2026-12-30|all',
+          report: const LaporanKasirHarianDto(
+            tanggal: '2026-12-30',
+            pilihanKasir: [RefDto(id: 2, nama: 'Kasir Rina')],
+            jumlahTransaksi: 12,
+            totalPenjualan: 420000,
+            totalDiskon: 5000,
+            totalPenerimaan: 415000,
+            perMetode: [
+              LaporanPerMetodeDto(
+                nama: 'Tunai',
+                jenis: 'tunai',
+                jumlahTransaksi: 12,
+                total: 415000,
+              ),
+            ],
+            penjualan: [],
+          ),
+        ),
+      );
+
+      // === SIMULATE WINDOWS SHUTDOWN -> COLD RESTART WHILE OFFLINE ===
+      // Wipe all RAM state in image service and re-open from the same disk folder while offline
+      await ProductImageCacheService.instance.resetForTest(
+        customDirectory: tempDir,
+        dio: onlineImgDio,
+        offline: true,
+        apiBaseUrl: apiBase,
+      );
+
+      // Offline API client (every network call fails with connectionError)
+      final offlineApiDio = Dio(BaseOptions(baseUrl: apiBase))
+        ..httpClientAdapter = _FakeHttpAdapter((options) async {
+          throw DioException(
+            requestOptions: options,
+            type: DioExceptionType.connectionError,
+            message: 'Offline after Windows reboot',
+          );
+        });
+      final offlineClient = ApiClient(baseUrl: apiBase, dio: offlineApiDio);
+      final offlineRepo = ApiPosRepository(client: offlineClient);
+      final storage2 = DiskLocalStorage(customDirectory: tempDir);
+
+      final rebootedCtrl = PosController(
+        repository: offlineRepo,
+        storage: storage2,
+      );
+      addTearDown(rebootedCtrl.dispose);
+
+      await rebootedCtrl.initialize();
+
+      // Verify ALL operational state survived cold restart while offline!
+      expect(rebootedCtrl.isAuthenticated, isTrue);
+      expect(rebootedCtrl.cart.length, 1);
+      expect(rebootedCtrl.cart.first.productId, '101');
+      expect(rebootedCtrl.cart.first.qty, 3);
+      expect(rebootedCtrl.discount.value, 1000);
+      expect(rebootedCtrl.transactionNote, 'Titip plastik terpisah');
+      expect(rebootedCtrl.products.first.warehouseStock, 85.0);
+      expect(rebootedCtrl.stockLogs.length, 1);
+      expect(rebootedCtrl.shiftHistory.length, 1);
+      expect(rebootedCtrl.cashExpenses.length, 1);
+      expect(rebootedCtrl.opnameHistory.length, 1);
+      expect(rebootedCtrl.remoteDailyReport?.totalPenjualan, 420000);
+
+      // Product image is instantly served from Windows disk with 0 extra network hits
+      final offlineImg = ProductImageCacheService.instance
+          .getCachedFileSync('/storage/barang/bayam.png');
+      expect(offlineImg, isNotNull);
+      expect(offlineImg!.existsSync(), isTrue);
+      expect(imageNetworkHits, 1);
+    });
+
+    test('DiskLocalStorage auto-recovers from .bak backup if primary JSON is corrupted during power loss', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      SharedPreferences.setMockInitialValues({});
+
+      final tempDir = Directory.systemTemp.createTempSync('bakul_bak_recovery_');
+      addTearDown(() {
+        if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+      });
+
+      final storage = DiskLocalStorage(customDirectory: tempDir);
+      await storage.init();
+
+      final log = StockMutationLog(
+        id: 'LOG-SAFE-1',
+        timestamp: DateTime(2026, 12, 30, 10, 0),
+        productId: '55',
+        productName: 'Wortel Organik',
+        unit: 'kg',
+        isWeighted: true,
+        type: StockMutationType.restock,
+        delta: 10,
+        afterStock: 25,
+        note: 'Restok aman',
+      );
+      await storage.saveStockLogs([log]);
+
+      // Simulate Windows power loss: primary file truncated/corrupt, .bak holds last good JSON
+      final primaryFile = File(
+        '${storage.storageDirectoryPath}${Platform.pathSeparator}stock_logs.json',
+      );
+      final bakFile = File('${primaryFile.path}.bak');
+      await primaryFile.copy(bakFile.path);
+      await primaryFile.writeAsString('[{"id":"CORRUPT_TRUNCATED', flush: true);
+
+      // Also drop an orphan .tmp file to verify init() cleans it up
+      final orphanTmp = File(
+        '${storage.storageDirectoryPath}${Platform.pathSeparator}orphan.json.tmp',
+      );
+      await orphanTmp.writeAsString('partial', flush: true);
+
+      final freshStorage = DiskLocalStorage(customDirectory: tempDir);
+      await freshStorage.init();
+      expect(orphanTmp.existsSync(), isFalse);
+
+      final recovered = await freshStorage.loadStockLogs();
+      expect(recovered.length, 1);
+      expect(recovered.first.id, 'LOG-SAFE-1');
+      expect(recovered.first.productName, 'Wortel Organik');
+
+      // Primary file should now be healed as valid JSON
+      final healedRaw = await primaryFile.readAsString();
+      expect(() => jsonDecode(healedRaw), returnsNormally);
+    });
+
+    test('ProductImageCacheService bounds RAM LRU cache, prunes disk LRU quota, and clears images without touching JSON queues', () async {
+      final tempDir = Directory.systemTemp.createTempSync('bakul_lru_quota_');
+      addTearDown(() async {
+        await ProductImageCacheService.instance.resetForTest();
+        if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+      });
+
+      final dio = Dio()
+        ..httpClientAdapter = _FakeHttpAdapter((options) async {
+          return ResponseBody.fromBytes(
+            samplePngBytes,
+            200,
+            headers: {
+              Headers.contentTypeHeader: ['image/png'],
+            },
+          );
+        });
+
+      const apiBase = 'https://gainful-mistyrose-rail-90.hostingersite.com/api/v1';
+      await ProductImageCacheService.instance.resetForTest(
+        customDirectory: tempDir,
+        dio: dio,
+        offline: false,
+        apiBaseUrl: apiBase,
+        maxMemoryEntries: 2,
+        maxDiskFiles: 3,
+      );
+
+      // Create a sibling JSON queue file to prove clearDiskCache never touches it
+      final queueFile = File(
+        '${tempDir.path}${Platform.pathSeparator}bakul_pos_cache${Platform.pathSeparator}pending_transactions.json',
+      );
+      await queueFile.writeAsString('[{"id":"OFF-KEEP"}]', flush: true);
+
+      for (var i = 1; i <= 5; i++) {
+        final f = await ProductImageCacheService.instance
+            .getOrFetchImage('/storage/barang/item-$i.png');
+        expect(f, isNotNull);
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+
+      // RAM cache bounded to <= 2 entries, Disk cache pruned to <= 3 files
+      expect(
+        ProductImageCacheService.instance.memoryCacheCount,
+        lessThanOrEqualTo(2),
+      );
+      expect(
+        ProductImageCacheService.instance.diskCacheCount,
+        lessThanOrEqualTo(3),
+      );
+
+      final stats = await ProductImageCacheService.instance.getCacheStats();
+      expect(stats.fileCount, lessThanOrEqualTo(3));
+      expect(stats.totalBytes, greaterThan(0));
+
+      // Clear image cache -> removes only image files, preserves pending_transactions.json!
+      final removed = await ProductImageCacheService.instance.clearDiskCache();
+      expect(removed, stats.fileCount);
+      expect((await ProductImageCacheService.instance.getCacheStats()).fileCount, 0);
+      expect(queueFile.existsSync(), isTrue);
+      expect(await queueFile.readAsString(), '[{"id":"OFF-KEEP"}]');
     });
   });
 }

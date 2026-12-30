@@ -137,7 +137,7 @@ class ApiPosRepository implements PosRepository {
     final id = int.tryParse(kiosId);
     if (id == null) return const [];
     final dtos = await client.fetchAllBarang(lokasiId: id);
-    return dtos.map((e) => e.toProduct()).toList();
+    return dtos.map((e) => e.toProduct(apiBaseUrl: client.baseUrl)).toList();
   }
 
   @override
@@ -149,7 +149,7 @@ class ApiPosRepository implements PosRepository {
     if (id == null) return null;
     try {
       final dto = await client.fetchBarangByBarcode(barcode, lokasiId: id);
-      return dto.toProduct();
+      return dto.toProduct(apiBaseUrl: client.baseUrl);
     } on ApiException catch (e) {
       if (e.isNotFound) return null;
       rethrow;
@@ -478,7 +478,7 @@ class ApiPosRepository implements PosRepository {
         await File(localImagePath).exists()) {
       dto = await client.uploadBarangGambar(dto.id, localImagePath);
     }
-    return dto.toProduct();
+    return dto.toProduct(apiBaseUrl: client.baseUrl);
   }
 
   @override
@@ -500,7 +500,7 @@ class ApiPosRepository implements PosRepository {
         await File(localImagePath).exists()) {
       dto = await client.uploadBarangGambar(dto.id, localImagePath);
     }
-    return dto.toProduct();
+    return dto.toProduct(apiBaseUrl: client.baseUrl);
   }
 
   @override

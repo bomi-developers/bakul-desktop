@@ -476,17 +476,30 @@ class _RequestCard extends StatelessWidget {
                     ),
                   ],
                 ),
-              ] else if (req.reason != null && req.reason!.isNotEmpty) ...[
-                Flexible(
-                  child: Text(
-                    'Alasan: ${req.reason}',
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w600,
+              ] else if (req.status == RequestStatus.rejected ||
+                  req.status == RequestStatus.cancelled) ...[
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      req.status == RequestStatus.rejected
+                          ? Icons.cancel_outlined
+                          : Icons.block_rounded,
+                      size: 15,
                       color: PosColors.danger,
                     ),
-                  ),
+                    const SizedBox(width: 5),
+                    Text(
+                      req.status == RequestStatus.rejected
+                          ? 'Ditolak Gudang'
+                          : 'Dibatalkan',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: PosColors.danger,
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ],
@@ -532,13 +545,78 @@ class _RequestCard extends StatelessWidget {
             }).toList(),
           ),
 
-          if (req.note.isNotEmpty) ...[
+          if (req.reason != null && req.reason!.trim().isNotEmpty) ...[
+            const SizedBox(height: 9),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              decoration: BoxDecoration(
+                color: PosColors.dangerSoft,
+                borderRadius: BorderRadius.circular(9),
+                border: Border.all(color: PosColors.dangerBorder),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.only(top: 1.5),
+                    child: Icon(
+                      Icons.info_outline_rounded,
+                      size: 14.5,
+                      color: PosColors.danger,
+                    ),
+                  ),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text.rich(
+                      TextSpan(
+                        text: req.status == RequestStatus.rejected
+                            ? 'Alasan penolakan: '
+                            : (req.status == RequestStatus.cancelled
+                                ? 'Alasan pembatalan: '
+                                : 'Alasan: '),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: PosColors.danger,
+                          height: 1.35,
+                        ),
+                        children: [
+                          TextSpan(
+                            text: req.reason!.trim(),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w500,
+                              color: PosColors.danger,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+
+          if (req.note.trim().isNotEmpty) ...[
             const SizedBox(height: 8),
-            Text(
-              'Catatan: ${req.note}',
-              style: const TextStyle(
-                fontSize: 12,
-                color: PosColors.textSecondary,
+            Text.rich(
+              TextSpan(
+                text: 'Catatan: ',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: PosColors.textSecondary,
+                ),
+                children: [
+                  TextSpan(
+                    text: req.note.trim(),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w400,
+                      color: PosColors.textSecondary,
+                    ),
+                  ),
+                ],
               ),
             ),
           ],

@@ -12,6 +12,7 @@ import '../services/api_exception.dart';
 import '../services/daily_report_exporter.dart';
 import '../services/local_storage.dart';
 import '../services/printer_service.dart';
+import '../services/product_image_cache_service.dart';
 import '../services/sync_engine.dart';
 import '../utils/formatters.dart';
 
@@ -301,6 +302,8 @@ class PosController extends ChangeNotifier {
       await syncEngine.init();
       _serverUrl = await storage.loadServerUrl();
       repository.setBaseUrl(_serverUrl);
+      ProductImageCacheService.instance.setApiBaseUrl(_serverUrl);
+      await ProductImageCacheService.instance.init();
 
       final savedHeld = await storage.loadHeldOrders();
       if (savedHeld.isNotEmpty) {
@@ -348,6 +351,24 @@ class PosController extends ChangeNotifier {
         final cachedTx = await storage.loadCachedTransactions();
         if (cachedTx.isNotEmpty) _syncedTransactions = cachedTx;
 
+        final cachedStockLogs = await storage.loadStockLogs();
+        if (cachedStockLogs.isNotEmpty) _stockLogs = cachedStockLogs;
+
+        final cachedShifts = await storage.loadShiftHistory();
+        if (cachedShifts.isNotEmpty) _shiftHistory = cachedShifts;
+
+        final cachedExpenses = await storage.loadCashExpenses();
+        if (cachedExpenses.isNotEmpty) _cashExpenses = cachedExpenses;
+
+        final cachedOpnames = await storage.loadOpnameHistory();
+        if (cachedOpnames.isNotEmpty) _opnameHistory = cachedOpnames;
+
+        final cachedReport = await storage.loadCachedDailyReport();
+        if (cachedReport != null) {
+          _remoteDailyReportKey = cachedReport.key;
+          _remoteDailyReport = cachedReport.report;
+        }
+
         final session = await storage.loadSession();
         if (session.hasSession) {
           _authToken = session.token;
@@ -360,14 +381,48 @@ class PosController extends ChangeNotifier {
           // Enforce user's bound kios/gudang ID from backend AkunDto immediately
           await _applyUserLocationBinding(session.user!, persist: false);
 
+          if (_selectedWarehouse != null) {
+            final cachedWhStock =
+                await storage.loadWarehouseStock(_selectedWarehouse!.id);
+            if (cachedWhStock.isNotEmpty) {
+              _warehouseStockMap = cachedWhStock;
+            }
+          }
+
           if (_activeKios != null) {
             final cachedProducts =
                 await storage.loadProductsForKios(_activeKios!.id);
             if (cachedProducts.isNotEmpty) {
-              _products = syncEngine.applyPendingStockDeductions(
-                cachedProducts,
-                _activeKios!.id,
+              _products = _applyWarehouseStockMap(
+                syncEngine.applyPendingStockDeductions(
+                  cachedProducts,
+                  _activeKios!.id,
+                ),
               );
+            }
+          }
+
+          // Restore active cashier draft cart saved on disk before shutdown/restart
+          final savedDraft = await storage.loadDraftCart();
+          if (savedDraft != null &&
+              !savedDraft.isEmpty &&
+              (savedDraft.kiosId == null ||
+                  _activeKios == null ||
+                  savedDraft.kiosId == _activeKios!.id)) {
+            _cart
+              ..clear()
+              ..addAll(savedDraft.items);
+            _selectedCustomer = savedDraft.customer;
+            _discount = savedDraft.discount;
+            _tax = savedDraft.tax;
+            _service = savedDraft.service;
+            _transactionNote = savedDraft.note;
+            if (savedDraft.paymentMethodId != null &&
+                _paymentMethods.any((m) => m.id == savedDraft.paymentMethodId)) {
+              _selectedPaymentMethodId = savedDraft.paymentMethodId!;
+            }
+            if (_cart.isNotEmpty) {
+              _selectedCartProductId = _cart.last.productId;
             }
           }
 
@@ -400,6 +455,7 @@ class PosController extends ChangeNotifier {
       if (_disposed) return;
       final locationChanged = await _syncBoundUserProfile(freshUser);
       _connectionStatus = ConnectionStatus.online;
+      ProductImageCacheService.instance.setOffline(false);
       if (_authToken != null) {
         await storage.saveSession(
           token: _authToken!,
@@ -408,6 +464,13 @@ class PosController extends ChangeNotifier {
         );
       }
       notifyListeners();
+      if (_products.isNotEmpty && !repository.isDemoMode) {
+        unawaited(
+          ProductImageCacheService.instance.prefetchUrls(
+            _products.map((p) => p.image),
+          ),
+        );
+      }
 
       // Flush offline queue first, then refresh master data if stale, empty, or bound location changed
       if (syncEngine.pendingCount > 0 ||
@@ -433,6 +496,7 @@ class PosController extends ChangeNotifier {
       } else if (e.isRetryable) {
         // Stay logged in offline using cached local master data!
         _connectionStatus = ConnectionStatus.offline;
+        ProductImageCacheService.instance.setOffline(true);
         notifyListeners();
       }
     }
@@ -447,6 +511,7 @@ class PosController extends ChangeNotifier {
       if (_disposed) return false;
       final locationChanged = await _syncBoundUserProfile(freshUser);
       _connectionStatus = ConnectionStatus.online;
+      ProductImageCacheService.instance.setOffline(false);
       if (_authToken != null) {
         await storage.saveSession(
           token: _authToken!,
@@ -455,6 +520,13 @@ class PosController extends ChangeNotifier {
         );
       }
       notifyListeners();
+      if (_products.isNotEmpty && !repository.isDemoMode) {
+        unawaited(
+          ProductImageCacheService.instance.prefetchUrls(
+            _products.map((p) => p.image),
+          ),
+        );
+      }
       if (locationChanged && !repository.isDemoMode) {
         unawaited(syncEngine.refreshMasterData(silent: true));
         unawaited(refreshActiveShift());
@@ -629,6 +701,13 @@ class PosController extends ChangeNotifier {
           _activeKios!.id,
         ),
       );
+      if (!repository.isDemoMode) {
+        unawaited(
+          ProductImageCacheService.instance.prefetchUrls(
+            _products.map((p) => p.image),
+          ),
+        );
+      }
     }
     notifyListeners();
   }
@@ -693,10 +772,18 @@ class PosController extends ChangeNotifier {
 
   void _handleConnectivityChanged(bool isOnline) {
     if (_disposed || _sessionExpired) return;
+    ProductImageCacheService.instance.setOffline(!isOnline);
     final next = isOnline ? ConnectionStatus.online : ConnectionStatus.offline;
     if (_connectionStatus != next) {
       _connectionStatus = next;
       notifyListeners();
+    }
+    if (isOnline && !repository.isDemoMode && _products.isNotEmpty) {
+      unawaited(
+        ProductImageCacheService.instance.prefetchUrls(
+          _products.map((p) => p.image),
+        ),
+      );
     }
   }
 
@@ -910,6 +997,7 @@ class PosController extends ChangeNotifier {
     final clean = ApiConfig.normalizeBaseUrl(url);
     _serverUrl = clean;
     repository.setBaseUrl(clean);
+    ProductImageCacheService.instance.setApiBaseUrl(clean);
     await storage.saveServerUrl(clean);
     notifyListeners();
     showToast('Server URL diperbarui ke $_serverUrl');
@@ -1121,12 +1209,14 @@ class PosController extends ChangeNotifier {
       await repository.pingServer();
       if (!_disposed && !_sessionExpired) {
         _connectionStatus = ConnectionStatus.online;
+        ProductImageCacheService.instance.setOffline(false);
         notifyListeners();
       }
       return true;
     } on ApiException {
       if (!_disposed && !_sessionExpired) {
         _connectionStatus = ConnectionStatus.offline;
+        ProductImageCacheService.instance.setOffline(true);
         notifyListeners();
       }
       return false;
@@ -1366,6 +1456,8 @@ class PosController extends ChangeNotifier {
     }
     repository.setAuthToken(null);
     await storage.clearSession();
+    await storage.saveDraftCart(null);
+    await storage.saveCachedDailyReport(null);
     syncEngine.updateContext(isAuthenticated: false, activeKiosId: null);
 
     _authToken = null;
@@ -1486,6 +1578,10 @@ class PosController extends ChangeNotifier {
       _activeShift = shift;
       await storage.saveActiveShift(shift);
       _shiftHistory.insert(0, shift);
+      if (_shiftHistory.length > 100) {
+        _shiftHistory = _shiftHistory.take(100).toList();
+      }
+      unawaited(storage.saveShiftHistory(_shiftHistory));
       notifyListeners();
       showToast('Shift dibuka di ${shift.lokasiName} (Modal ${formatRupiah(openingCash)})');
       return shift;
@@ -1516,6 +1612,10 @@ class PosController extends ChangeNotifier {
       } else {
         _shiftHistory.insert(0, closed);
       }
+      if (_shiftHistory.length > 100) {
+        _shiftHistory = _shiftHistory.take(100).toList();
+      }
+      unawaited(storage.saveShiftHistory(_shiftHistory));
       notifyListeners();
       showToast('Shift ditutup. Selisih: ${formatRupiah(closed.difference ?? 0)}');
       return closed;
@@ -1531,7 +1631,8 @@ class PosController extends ChangeNotifier {
       final kiosId = _activeKios != null ? int.tryParse(_activeKios!.id) : null;
       final list = await repository.fetchShiftHistory(lokasiId: kiosId);
       if (_disposed) return;
-      _shiftHistory = list;
+      _shiftHistory = list.take(100).toList();
+      unawaited(storage.saveShiftHistory(_shiftHistory));
       notifyListeners();
     } on ApiException catch (e) {
       if (e.isRetryable && !_disposed) {
@@ -1563,6 +1664,13 @@ class PosController extends ChangeNotifier {
       return;
     }
     _selectedWarehouse = warehouse;
+    if (!repository.isDemoMode) {
+      final cachedMap = await storage.loadWarehouseStock(warehouse.id);
+      if (cachedMap.isNotEmpty) {
+        _warehouseStockMap = cachedMap;
+        _products = _applyWarehouseStockMap(_products);
+      }
+    }
     notifyListeners();
     await refreshWarehouseStock();
   }
@@ -1577,6 +1685,9 @@ class PosController extends ChangeNotifier {
       if (_disposed) return;
       _warehouseStockMap = map;
       _products = _applyWarehouseStockMap(_products);
+      if (!repository.isDemoMode) {
+        unawaited(storage.saveWarehouseStock(wh.id, _warehouseStockMap));
+      }
       notifyListeners();
     } on ApiException catch (e) {
       if (e.isRetryable && !_disposed) {
@@ -1600,7 +1711,8 @@ class PosController extends ChangeNotifier {
       final kiosId = _activeKios != null ? int.tryParse(_activeKios!.id) : null;
       final list = await repository.fetchOpnameHistory(lokasiId: kiosId);
       if (_disposed) return;
-      _opnameHistory = list;
+      _opnameHistory = list.take(100).toList();
+      unawaited(storage.saveOpnameHistory(_opnameHistory));
       notifyListeners();
     } on ApiException catch (e) {
       if (e.isRetryable && !_disposed) {
@@ -1626,6 +1738,10 @@ class PosController extends ChangeNotifier {
     );
     if (!_disposed) {
       _opnameHistory.insert(0, record);
+      if (_opnameHistory.length > 100) {
+        _opnameHistory = _opnameHistory.take(100).toList();
+      }
+      unawaited(storage.saveOpnameHistory(_opnameHistory));
       notifyListeners();
       showToast('Stok opname ${record.noOpname} berhasil dicatat');
       unawaited(syncEngine.refreshMasterData(silent: true));
@@ -1709,7 +1825,8 @@ class PosController extends ChangeNotifier {
       final kiosId = _activeKios != null ? int.tryParse(_activeKios!.id) : null;
       final list = await repository.fetchCashExpenses(lokasiId: kiosId);
       if (_disposed) return;
-      _cashExpenses = list;
+      _cashExpenses = list.take(200).toList();
+      unawaited(storage.saveCashExpenses(_cashExpenses));
       notifyListeners();
     } on ApiException catch (e) {
       if (e.isRetryable && !_disposed) {
@@ -1741,6 +1858,10 @@ class PosController extends ChangeNotifier {
     );
     if (!_disposed) {
       _cashExpenses.insert(0, rec);
+      if (_cashExpenses.length > 200) {
+        _cashExpenses = _cashExpenses.take(200).toList();
+      }
+      unawaited(storage.saveCashExpenses(_cashExpenses));
       notifyListeners();
       showToast('Pengeluaran ${formatRupiah(amount)} (${rec.categoryName}) dicatat');
     }
@@ -1760,6 +1881,7 @@ class PosController extends ChangeNotifier {
       if (idx != -1) {
         _cashExpenses[idx] = updated;
       }
+      unawaited(storage.saveCashExpenses(_cashExpenses));
       notifyListeners();
       showToast('Pengeluaran dibatalkan');
     }
@@ -1822,6 +1944,9 @@ class PosController extends ChangeNotifier {
     _syncTimer?.cancel();
     _isSyncing = status == ConnectionStatus.loading;
     _connectionStatus = status;
+    ProductImageCacheService.instance.setOffline(
+      status == ConnectionStatus.offline,
+    );
     if (repository is MockPosRepository) {
       (repository as MockPosRepository).simulateOffline =
           status == ConnectionStatus.offline;
@@ -1831,6 +1956,13 @@ class PosController extends ChangeNotifier {
     } else if (status == ConnectionStatus.online && isAuthenticated) {
       // Automatically flush queued offline transactions when connectivity returns!
       unawaited(syncEngine.flushQueue());
+      if (!repository.isDemoMode && _products.isNotEmpty) {
+        unawaited(
+          ProductImageCacheService.instance.prefetchUrls(
+            _products.map((p) => p.image),
+          ),
+        );
+      }
     }
     notifyListeners();
   }
@@ -1936,8 +2068,60 @@ class PosController extends ChangeNotifier {
 
   // ==================== CUSTOMERS ====================
 
+  void _persistDraftCart() {
+    if (_disposed || repository.isDemoMode) return;
+    if (_cart.isEmpty &&
+        _selectedCustomer == null &&
+        _discount.value == 0 &&
+        _tax.value == 0 &&
+        _service.value == 0 &&
+        _transactionNote.trim().isEmpty) {
+      unawaited(storage.saveDraftCart(null));
+      return;
+    }
+    unawaited(
+      storage.saveDraftCart(
+        DraftCartSnapshot(
+          kiosId: _activeKios?.id,
+          items: List<CartItem>.from(_cart),
+          customer: _selectedCustomer,
+          discount: _discount,
+          tax: _tax,
+          service: _service,
+          note: _transactionNote,
+          paymentMethodId: _selectedPaymentMethodId,
+          savedAt: DateTime.now(),
+        ),
+      ),
+    );
+  }
+
+  void _persistStockLogs() {
+    if (_stockLogs.length > 200) {
+      _stockLogs = _stockLogs.take(200).toList();
+    }
+    if (!repository.isDemoMode) {
+      unawaited(storage.saveStockLogs(_stockLogs));
+    }
+  }
+
+  /// Persistent disk storage directory path for JSON caches (`bakul_pos_cache`).
+  String get localStorageDirectoryPath => storage.storageDirectoryPath;
+
+  /// Clears ONLY product image disk & RAM cache; never touches offline queues or session.
+  Future<int> clearProductImageCacheAsync() async {
+    final removed = await ProductImageCacheService.instance.clearDiskCache();
+    showToast(
+      removed > 0
+          ? 'Cache gambar dibersihkan ($removed file). Data transaksi & antrean tetap aman.'
+          : 'Cache gambar sudah bersih.',
+    );
+    return removed;
+  }
+
   void selectCustomer(Customer? customer) {
     _selectedCustomer = customer;
+    _persistDraftCart();
     notifyListeners();
   }
 
@@ -2041,12 +2225,14 @@ class PosController extends ChangeNotifier {
   void setTransactionNote(String note) {
     if (_transactionNote == note) return;
     _transactionNote = note;
+    _persistDraftCart();
     notifyListeners();
   }
 
   void setPaymentMethodOption(PaymentMethodOption option) {
     if (_selectedPaymentMethodId == option.id) return;
     _selectedPaymentMethodId = option.id;
+    _persistDraftCart();
     notifyListeners();
   }
 
@@ -2232,6 +2418,7 @@ class PosController extends ChangeNotifier {
 
   void removeDiscount() {
     _discount = const DiscountState();
+    _persistDraftCart();
     notifyListeners();
   }
 
@@ -2250,6 +2437,7 @@ class PosController extends ChangeNotifier {
     if (tab == ChargeTab.discount) {
       _discount = next;
     }
+    _persistDraftCart();
     notifyListeners();
   }
 
@@ -2257,6 +2445,7 @@ class PosController extends ChangeNotifier {
     if (tab == ChargeTab.discount) {
       _discount = const DiscountState();
     }
+    _persistDraftCart();
     notifyListeners();
   }
 
@@ -2346,6 +2535,7 @@ class PosController extends ChangeNotifier {
 
     _selectedCartProductId = effectiveProduct.id;
     _triggerCartHighlight(effectiveProduct.id);
+    _persistDraftCart();
     notifyListeners();
 
     if (fromScan) {
@@ -2404,6 +2594,7 @@ class PosController extends ChangeNotifier {
         );
       }
       _triggerCartHighlight(effectiveProduct.id);
+      _persistDraftCart();
       notifyListeners();
     } else {
       final added = addProductToCart(
@@ -2442,6 +2633,7 @@ class PosController extends ChangeNotifier {
         subtotal: nextQty * item.price,
       );
     }
+    _persistDraftCart();
     notifyListeners();
   }
 
@@ -2480,6 +2672,7 @@ class PosController extends ChangeNotifier {
         subtotal: (nextQty * item.price).round(),
       );
     }
+    _persistDraftCart();
     notifyListeners();
   }
 
@@ -2488,6 +2681,7 @@ class PosController extends ChangeNotifier {
     if (_selectedCartProductId == productId) {
       _selectedCartProductId = _cart.isNotEmpty ? _cart.last.productId : null;
     }
+    _persistDraftCart();
     notifyListeners();
   }
 
@@ -2499,6 +2693,7 @@ class PosController extends ChangeNotifier {
     _discount = const DiscountState();
     _tax = const DiscountState(mode: DiscountMode.pct);
     _service = const DiscountState(mode: DiscountMode.pct);
+    _persistDraftCart();
     notifyListeners();
     if (!silent) {
       showToast('Keranjang dikosongkan');
@@ -2738,6 +2933,11 @@ class PosController extends ChangeNotifier {
       }
     }
 
+    _persistStockLogs();
+    if (_activeKios != null && !repository.isDemoMode) {
+      unawaited(storage.saveProductsForKios(_activeKios!.id, _products));
+    }
+
     resetCurrentCart(silent: true);
 
     // Enqueue to durable local queue & trigger asynchronous background upload!
@@ -2873,6 +3073,13 @@ class PosController extends ChangeNotifier {
       _remoteDailyReport = report;
       _remoteDailyReportKey = key;
       _connectionStatus = ConnectionStatus.online;
+      if (report != null) {
+        unawaited(
+          storage.saveCachedDailyReport(
+            CachedDailyReportSnapshot(key: key, report: report),
+          ),
+        );
+      }
       notifyListeners();
       return report;
     } on ApiException catch (e) {
@@ -2934,6 +3141,7 @@ class PosController extends ChangeNotifier {
     }
     _transactionNote = draft.note;
     _discount = draft.discount;
+    _persistDraftCart();
     notifyListeners();
     showToast('Melanjutkan pesanan ${draft.customerName}');
   }
@@ -3016,6 +3224,14 @@ class PosController extends ChangeNotifier {
       }
 
       _products[idx] = updated;
+      if (!repository.isDemoMode && updated.image.isNotEmpty) {
+        if (existing.image.isNotEmpty && existing.image != updated.image) {
+          unawaited(ProductImageCacheService.instance.evictUrl(existing.image));
+        }
+        unawaited(
+          ProductImageCacheService.instance.getOrFetchImage(updated.image),
+        );
+      }
       if (_activeKios != null) {
         unawaited(storage.saveProductsForKios(_activeKios!.id, _products));
       }
@@ -3075,6 +3291,11 @@ class PosController extends ChangeNotifier {
     }
 
     _products.insert(0, created);
+    if (!repository.isDemoMode && created.image.isNotEmpty) {
+      unawaited(
+        ProductImageCacheService.instance.getOrFetchImage(created.image),
+      );
+    }
     if (_activeKios != null) {
       unawaited(storage.saveProductsForKios(_activeKios!.id, _products));
     }
@@ -3199,6 +3420,10 @@ class PosController extends ChangeNotifier {
             : note.trim(),
       ),
     );
+    _persistStockLogs();
+    if (_activeKios != null && !repository.isDemoMode) {
+      unawaited(storage.saveProductsForKios(_activeKios!.id, _products));
+    }
     notifyListeners();
     showToast(
       'Stok "${prod.name}" diperbarui menjadi ${formatCleanDecimal(nextStock)} ${prod.unit}',
@@ -3362,6 +3587,10 @@ class PosController extends ChangeNotifier {
       }
     }
 
+    _persistStockLogs();
+    if (_activeKios != null && !repository.isDemoMode) {
+      unawaited(storage.saveProductsForKios(_activeKios!.id, _products));
+    }
     notifyListeners();
     showToast('${req.id} diterima! Stok kios bertambah otomatis');
   }

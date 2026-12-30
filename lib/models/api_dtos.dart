@@ -1,3 +1,4 @@
+import '../config/api_config.dart';
 import '../models/pos_models.dart';
 
 class RefDto {
@@ -382,7 +383,7 @@ class BarangDto {
     return 'sembako';
   }
 
-  Product toProduct() {
+  Product toProduct({String? apiBaseUrl}) {
     final factor = weightSubUnitFactor;
     final weighted = isWeightedProduct;
     // Per backend PenjualanService: when `timbang == true`, `harga_ritel` is already per kg.
@@ -395,6 +396,8 @@ class BarangDto {
     final plu = digits.length >= 5
         ? digits.substring(digits.length - 5)
         : id.toString().padLeft(5, '0');
+    final resolvedImage =
+        ApiConfig.resolveAssetUrl(gambarUrl, apiBaseUrl: apiBaseUrl);
 
     return Product(
       id: id.toString(),
@@ -406,7 +409,7 @@ class BarangDto {
       saleType: weighted ? SaleType.weight : SaleType.unit,
       unit: weighted ? 'kg' : satuanKecil,
       price: displayPrice,
-      image: gambarUrl ?? '',
+      image: resolvedImage,
       stock: displayStock,
       minStock: displayMinStock,
       isActive: aktif,
@@ -728,6 +731,13 @@ class LaporanPerMetodeDto {
         jumlahTransaksi: (json['jumlah_transaksi'] as num?)?.toInt() ?? 0,
         total: (json['total'] as num?)?.toInt() ?? 0,
       );
+
+  Map<String, dynamic> toJson() => {
+        'nama': nama,
+        'jenis': jenis,
+        'jumlah_transaksi': jumlahTransaksi,
+        'total': total,
+      };
 }
 
 class LaporanPenjualanItemDto {
@@ -766,6 +776,18 @@ class LaporanPenjualanItemDto {
         total: (json['total'] as num?)?.toInt() ?? 0,
         status: (json['status'] ?? 'lunas').toString(),
       );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'no_invoice': noInvoice,
+        'tanggal': tanggal.toIso8601String(),
+        'tipe': tipe,
+        'lokasi': lokasi,
+        'customer': customer,
+        'kasir': kasir,
+        'total': total,
+        'status': status,
+      };
 }
 
 class LaporanKasirHarianDto {
@@ -817,6 +839,19 @@ class LaporanKasirHarianDto {
           .toList(),
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'tanggal': tanggal,
+        'pilihan_kasir': pilihanKasir.map((e) => e.toJson()).toList(),
+        'ringkasan': {
+          'jumlah_transaksi': jumlahTransaksi,
+          'total_penjualan': totalPenjualan,
+          'total_diskon': totalDiskon,
+          'total_penerimaan': totalPenerimaan,
+        },
+        'per_metode': perMetode.map((e) => e.toJson()).toList(),
+        'penjualan': penjualan.map((e) => e.toJson()).toList(),
+      };
 }
 
 // ==================== SHIFT KASIR ====================

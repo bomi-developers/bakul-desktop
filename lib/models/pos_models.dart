@@ -843,6 +843,119 @@ class StockMutationLog {
     required this.afterStock,
     required this.note,
   });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'timestamp': timestamp.toIso8601String(),
+        'productId': productId,
+        'productName': productName,
+        'unit': unit,
+        'isWeighted': isWeighted,
+        'type': type.name,
+        'delta': delta,
+        'afterStock': afterStock,
+        'note': note,
+      };
+
+  factory StockMutationLog.fromJson(Map<String, dynamic> json) {
+    final typeName = (json['type'] ?? '').toString();
+    final matchedType = StockMutationType.values.firstWhere(
+      (t) => t.name == typeName,
+      orElse: () => StockMutationType.sale,
+    );
+    return StockMutationLog(
+      id: (json['id'] ?? '').toString(),
+      timestamp: DateTime.tryParse((json['timestamp'] ?? '').toString()) ??
+          DateTime.now(),
+      productId: (json['productId'] ?? '').toString(),
+      productName: (json['productName'] ?? '').toString(),
+      unit: (json['unit'] ?? 'pcs').toString(),
+      isWeighted: json['isWeighted'] == true,
+      type: matchedType,
+      delta: (json['delta'] as num?)?.toDouble() ?? 0,
+      afterStock: (json['afterStock'] as num?)?.toDouble() ?? 0,
+      note: (json['note'] ?? '').toString(),
+    );
+  }
+}
+
+/// Persistent snapshot of the active POS cashier cart so an ongoing order survives
+/// Windows shutdown, restart, or power loss.
+class DraftCartSnapshot {
+  final String? kiosId;
+  final List<CartItem> items;
+  final Customer? customer;
+  final DiscountState discount;
+  final DiscountState tax;
+  final DiscountState service;
+  final String note;
+  final String? paymentMethodId;
+  final DateTime savedAt;
+
+  const DraftCartSnapshot({
+    this.kiosId,
+    this.items = const [],
+    this.customer,
+    this.discount = const DiscountState(),
+    this.tax = const DiscountState(mode: DiscountMode.pct),
+    this.service = const DiscountState(mode: DiscountMode.pct),
+    this.note = '',
+    this.paymentMethodId,
+    required this.savedAt,
+  });
+
+  bool get isEmpty =>
+      items.isEmpty &&
+      customer == null &&
+      discount.value == 0 &&
+      tax.value == 0 &&
+      service.value == 0 &&
+      note.trim().isEmpty;
+
+  Map<String, dynamic> toJson() => {
+        'kiosId': kiosId,
+        'items': items.map((e) => e.toJson()).toList(),
+        'customer': customer?.toJson(),
+        'discount': discount.toJson(),
+        'tax': tax.toJson(),
+        'service': service.toJson(),
+        'note': note,
+        'paymentMethodId': paymentMethodId,
+        'savedAt': savedAt.toIso8601String(),
+      };
+
+  factory DraftCartSnapshot.fromJson(Map<String, dynamic> json) =>
+      DraftCartSnapshot(
+        kiosId: json['kiosId']?.toString(),
+        items: (json['items'] as List<dynamic>? ?? const [])
+            .whereType<Map>()
+            .map((e) => CartItem.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
+        customer: json['customer'] is Map
+            ? Customer.fromJson(
+                Map<String, dynamic>.from(json['customer'] as Map),
+              )
+            : null,
+        discount: json['discount'] is Map
+            ? DiscountState.fromJson(
+                Map<String, dynamic>.from(json['discount'] as Map),
+              )
+            : const DiscountState(),
+        tax: json['tax'] is Map
+            ? DiscountState.fromJson(
+                Map<String, dynamic>.from(json['tax'] as Map),
+              )
+            : const DiscountState(mode: DiscountMode.pct),
+        service: json['service'] is Map
+            ? DiscountState.fromJson(
+                Map<String, dynamic>.from(json['service'] as Map),
+              )
+            : const DiscountState(mode: DiscountMode.pct),
+        note: (json['note'] ?? '').toString(),
+        paymentMethodId: json['paymentMethodId']?.toString(),
+        savedAt: DateTime.tryParse((json['savedAt'] ?? '').toString()) ??
+            DateTime.now(),
+      );
 }
 
 class CartItem {
@@ -1508,6 +1621,31 @@ class OpnameDetailRecord {
     this.reason,
     required this.valueImpact,
   });
+
+  Map<String, dynamic> toJson() => {
+        'barangName': barangName,
+        'satuanKecil': satuanKecil,
+        'isWeighted': isWeighted,
+        'expiryDate': expiryDate,
+        'systemStock': systemStock,
+        'physicalStock': physicalStock,
+        'diff': diff,
+        'reason': reason?.apiValue,
+        'valueImpact': valueImpact,
+      };
+
+  factory OpnameDetailRecord.fromJson(Map<String, dynamic> json) =>
+      OpnameDetailRecord(
+        barangName: (json['barangName'] ?? '').toString(),
+        satuanKecil: (json['satuanKecil'] ?? 'pcs').toString(),
+        isWeighted: json['isWeighted'] == true,
+        expiryDate: json['expiryDate']?.toString(),
+        systemStock: (json['systemStock'] as num?)?.toInt() ?? 0,
+        physicalStock: (json['physicalStock'] as num?)?.toInt() ?? 0,
+        diff: (json['diff'] as num?)?.toInt() ?? 0,
+        reason: OpnameReason.fromApi(json['reason']?.toString()),
+        valueImpact: (json['valueImpact'] as num?)?.toInt() ?? 0,
+      );
 }
 
 class OpnameRecord {
@@ -1530,6 +1668,34 @@ class OpnameRecord {
     required this.valueDiff,
     this.details = const [],
   });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'noOpname': noOpname,
+        'date': date.toIso8601String(),
+        'lokasiName': lokasiName,
+        'userName': userName,
+        'note': note,
+        'valueDiff': valueDiff,
+        'details': details.map((e) => e.toJson()).toList(),
+      };
+
+  factory OpnameRecord.fromJson(Map<String, dynamic> json) => OpnameRecord(
+        id: (json['id'] as num?)?.toInt() ?? 0,
+        noOpname: (json['noOpname'] ?? '').toString(),
+        date:
+            DateTime.tryParse((json['date'] ?? '').toString()) ?? DateTime.now(),
+        lokasiName: (json['lokasiName'] ?? '').toString(),
+        userName: (json['userName'] ?? '').toString(),
+        note: (json['note'] ?? '').toString(),
+        valueDiff: (json['valueDiff'] as num?)?.toInt() ?? 0,
+        details: (json['details'] as List<dynamic>? ?? const [])
+            .whereType<Map>()
+            .map(
+              (e) => OpnameDetailRecord.fromJson(Map<String, dynamic>.from(e)),
+            )
+            .toList(),
+      );
 }
 
 class ExpenseCategory {
@@ -1589,6 +1755,42 @@ class CashExpenseRecord {
     this.cancelReason,
     this.canCancel = true,
   });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'date': date,
+        'categoryId': categoryId,
+        'categoryName': categoryName,
+        'lokasiName': lokasiName,
+        'amount': amount,
+        'description': description,
+        'paymentMethodName': paymentMethodName,
+        'fromCashDrawer': fromCashDrawer,
+        'userName': userName,
+        'recordedAt': recordedAt.toIso8601String(),
+        'isCancelled': isCancelled,
+        'cancelReason': cancelReason,
+        'canCancel': canCancel,
+      };
+
+  factory CashExpenseRecord.fromJson(Map<String, dynamic> json) =>
+      CashExpenseRecord(
+        id: (json['id'] as num?)?.toInt() ?? 0,
+        date: (json['date'] ?? '').toString(),
+        categoryId: (json['categoryId'] ?? '').toString(),
+        categoryName: (json['categoryName'] ?? '').toString(),
+        lokasiName: json['lokasiName']?.toString(),
+        amount: (json['amount'] as num?)?.toInt() ?? 0,
+        description: (json['description'] ?? '').toString(),
+        paymentMethodName: (json['paymentMethodName'] ?? 'Tunai').toString(),
+        fromCashDrawer: json['fromCashDrawer'] != false,
+        userName: (json['userName'] ?? '').toString(),
+        recordedAt: DateTime.tryParse((json['recordedAt'] ?? '').toString()) ??
+            DateTime.now(),
+        isCancelled: json['isCancelled'] == true,
+        cancelReason: json['cancelReason']?.toString(),
+        canCancel: json['canCancel'] != false,
+      );
 }
 
 // ==================== PRINTER SETTINGS (macOS & Windows) ====================

@@ -4,8 +4,40 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/api_config.dart';
+import '../models/api_dtos.dart';
 import '../models/pos_models.dart';
 import '../models/shortcut_config.dart';
+
+class CachedDailyReportSnapshot {
+  final String key;
+  final LaporanKasirHarianDto report;
+
+  const CachedDailyReportSnapshot({
+    required this.key,
+    required this.report,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'key': key,
+        'report': report.toJson(),
+      };
+
+  static CachedDailyReportSnapshot? fromJson(Map<String, dynamic> json) {
+    final key = (json['key'] ?? '').toString();
+    final reportRaw = json['report'];
+    if (key.isEmpty || reportRaw is! Map) return null;
+    try {
+      return CachedDailyReportSnapshot(
+        key: key,
+        report: LaporanKasirHarianDto.fromJson(
+          Map<String, dynamic>.from(reportRaw),
+        ),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+}
 
 class StoredSession {
   final String? token;
@@ -123,6 +155,34 @@ abstract class LocalStorage {
   Future<void> saveCustomShortcuts(
     Map<PosShortcutAction, ShortcutCombo> overrides,
   );
+
+  // Operational Persistent Caches (survive Windows shutdown/restart)
+  Future<DraftCartSnapshot?> loadDraftCart();
+  Future<void> saveDraftCart(DraftCartSnapshot? draft);
+
+  Future<Map<String, double>> loadWarehouseStock(String warehouseId);
+  Future<void> saveWarehouseStock(
+    String warehouseId,
+    Map<String, double> stockMap,
+  );
+
+  Future<List<StockMutationLog>> loadStockLogs();
+  Future<void> saveStockLogs(List<StockMutationLog> items);
+
+  Future<List<ShiftRecord>> loadShiftHistory();
+  Future<void> saveShiftHistory(List<ShiftRecord> items);
+
+  Future<List<CashExpenseRecord>> loadCashExpenses();
+  Future<void> saveCashExpenses(List<CashExpenseRecord> items);
+
+  Future<List<OpnameRecord>> loadOpnameHistory();
+  Future<void> saveOpnameHistory(List<OpnameRecord> items);
+
+  Future<CachedDailyReportSnapshot?> loadCachedDailyReport();
+  Future<void> saveCachedDailyReport(CachedDailyReportSnapshot? snapshot);
+
+  /// Directory path where persistent JSON caches live on disk (empty on web/memory).
+  String get storageDirectoryPath;
 }
 
 /// Production desktop local store: SharedPreferences for small metadata/session,
@@ -146,6 +206,9 @@ class DiskLocalStorage implements LocalStorage {
   DiskLocalStorage({this.customDirectory});
 
   @override
+  String get storageDirectoryPath => _cacheDir?.path ?? '';
+
+  @override
   Future<void> init() async {
     _prefs ??= await SharedPreferences.getInstance();
     if (_cacheDir == null && !kIsWeb) {
@@ -155,6 +218,16 @@ class DiskLocalStorage implements LocalStorage {
         await dir.create(recursive: true);
       }
       _cacheDir = dir;
+      // Clean orphan `.tmp` files left behind by an abrupt Windows shutdown/power loss
+      try {
+        await for (final entity in dir.list(followLinks: false)) {
+          if (entity is File && entity.path.endsWith('.tmp')) {
+            try {
+              await entity.delete();
+            } catch (_) {}
+          }
+        }
+      } catch (_) {}
     }
   }
 
@@ -169,55 +242,138 @@ class DiskLocalStorage implements LocalStorage {
     return File('${_cacheDir!.path}${Platform.pathSeparator}$name');
   }
 
-  /// Atomic write via temp file + rename to prevent corrupt JSON on crash/power loss.
-  Future<void> _writeJsonList(
-    String fileName,
-    List<Map<String, dynamic>> data,
-  ) async {
-    final encoded = jsonEncode(data);
+  /// Windows-safe crash-proof write:
+  /// 1. Write full JSON to `.tmp` with `flush: true`.
+  /// 2. Preserve existing good file at `.bak` before replacing.
+  /// 3. Rename `.tmp` into target (deleting target first on Windows NTFS when needed).
+  /// 4. Remove `.bak` once target is safely committed.
+  Future<void> _atomicWriteString(String fileName, String encoded) async {
     final file = await _fileFor(fileName);
     if (file == null) {
       final prefs = await _ensurePrefs;
       await prefs.setString('file_$fileName', encoded);
       return;
     }
+
     final tmp = File('${file.path}.tmp');
+    final bak = File('${file.path}.bak');
     await tmp.writeAsString(encoded, flush: true);
+
     if (await file.exists()) {
+      try {
+        if (await bak.exists()) {
+          await bak.delete();
+        }
+        await file.copy(bak.path);
+      } catch (_) {}
+
       try {
         await tmp.rename(file.path);
       } catch (_) {
-        // Fallback on Windows when target exists
-        await file.writeAsString(encoded, flush: true);
-        if (await tmp.exists()) {
-          await tmp.delete();
+        // Windows NTFS fails rename() when destination already exists
+        try {
+          if (await file.exists()) {
+            await file.delete();
+          }
+          await tmp.rename(file.path);
+        } catch (_) {
+          await file.writeAsString(encoded, flush: true);
+          if (await tmp.exists()) {
+            try {
+              await tmp.delete();
+            } catch (_) {}
+          }
         }
+      }
+
+      if (await bak.exists()) {
+        try {
+          await bak.delete();
+        } catch (_) {}
       }
     } else {
       await tmp.rename(file.path);
     }
   }
 
-  Future<List<Map<String, dynamic>>> _readJsonList(String fileName) async {
-    try {
-      String? raw;
-      final file = await _fileFor(fileName);
-      if (file == null) {
-        final prefs = await _ensurePrefs;
-        raw = prefs.getString('file_$fileName');
-      } else if (await file.exists()) {
-        raw = await file.readAsString();
-      }
-      if (raw == null || raw.trim().isEmpty) return const [];
-      final decoded = jsonDecode(raw);
-      if (decoded is! List) return const [];
-      return decoded
-          .whereType<Map>()
-          .map((e) => Map<String, dynamic>.from(e))
-          .toList();
-    } catch (_) {
-      return const [];
+  Future<void> _deleteJsonFile(String fileName) async {
+    final file = await _fileFor(fileName);
+    if (file == null) {
+      final prefs = await _ensurePrefs;
+      await prefs.remove('file_$fileName');
+      return;
     }
+    for (final candidate in [file, File('${file.path}.bak'), File('${file.path}.tmp')]) {
+      try {
+        if (await candidate.exists()) {
+          await candidate.delete();
+        }
+      } catch (_) {}
+    }
+  }
+
+  /// Reads JSON with automatic `.bak` recovery if primary file was truncated/corrupted
+  /// during an unexpected Windows power loss.
+  Future<dynamic> _readJsonDecoded(String fileName) async {
+    final file = await _fileFor(fileName);
+    if (file == null) {
+      try {
+        final prefs = await _ensurePrefs;
+        final raw = prefs.getString('file_$fileName');
+        if (raw == null || raw.trim().isEmpty) return null;
+        return jsonDecode(raw);
+      } catch (_) {
+        return null;
+      }
+    }
+
+    final bak = File('${file.path}.bak');
+    for (final candidate in [file, bak]) {
+      try {
+        if (!await candidate.exists()) continue;
+        final raw = await candidate.readAsString();
+        if (raw.trim().isEmpty) continue;
+        final decoded = jsonDecode(raw);
+        // If recovered from .bak, restore primary file immediately
+        if (candidate.path == bak.path) {
+          try {
+            await _atomicWriteString(fileName, raw);
+          } catch (_) {}
+        }
+        return decoded;
+      } catch (_) {
+        // Primary corrupted -> loop falls through to .bak recovery
+      }
+    }
+    return null;
+  }
+
+  /// Atomic write via temp file + backup + rename to prevent corrupt JSON on crash/power loss.
+  Future<void> _writeJsonList(
+    String fileName,
+    List<Map<String, dynamic>> data,
+  ) =>
+      _atomicWriteString(fileName, jsonEncode(data));
+
+  Future<List<Map<String, dynamic>>> _readJsonList(String fileName) async {
+    final decoded = await _readJsonDecoded(fileName);
+    if (decoded is! List) return const [];
+    return decoded
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+  }
+
+  Future<void> _writeJsonMap(
+    String fileName,
+    Map<String, dynamic> data,
+  ) =>
+      _atomicWriteString(fileName, jsonEncode(data));
+
+  Future<Map<String, dynamic>?> _readJsonMap(String fileName) async {
+    final decoded = await _readJsonDecoded(fileName);
+    if (decoded is! Map) return null;
+    return Map<String, dynamic>.from(decoded);
   }
 
   @override
@@ -591,6 +747,118 @@ class DiskLocalStorage implements LocalStorage {
     };
     await prefs.setString(_kCustomShortcutsJson, jsonEncode(payload));
   }
+
+  @override
+  Future<DraftCartSnapshot?> loadDraftCart() async {
+    final raw = await _readJsonMap('draft_cart.json');
+    if (raw == null) return null;
+    try {
+      return DraftCartSnapshot.fromJson(raw);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> saveDraftCart(DraftCartSnapshot? draft) async {
+    if (draft == null || draft.isEmpty) {
+      await _deleteJsonFile('draft_cart.json');
+      return;
+    }
+    await _writeJsonMap('draft_cart.json', draft.toJson());
+  }
+
+  @override
+  Future<Map<String, double>> loadWarehouseStock(String warehouseId) async {
+    final raw =
+        await _readJsonMap('warehouse_stock_${_safeKiosKey(warehouseId)}.json');
+    if (raw == null) return const {};
+    final result = <String, double>{};
+    for (final entry in raw.entries) {
+      final val = (entry.value as num?)?.toDouble();
+      if (val != null) {
+        result[entry.key] = val;
+      }
+    }
+    return result;
+  }
+
+  @override
+  Future<void> saveWarehouseStock(
+    String warehouseId,
+    Map<String, double> stockMap,
+  ) =>
+      _writeJsonMap(
+        'warehouse_stock_${_safeKiosKey(warehouseId)}.json',
+        stockMap,
+      );
+
+  @override
+  Future<List<StockMutationLog>> loadStockLogs() async {
+    final raw = await _readJsonList('stock_logs.json');
+    return raw.map(StockMutationLog.fromJson).toList();
+  }
+
+  @override
+  Future<void> saveStockLogs(List<StockMutationLog> items) => _writeJsonList(
+        'stock_logs.json',
+        items.take(200).map((e) => e.toJson()).toList(),
+      );
+
+  @override
+  Future<List<ShiftRecord>> loadShiftHistory() async {
+    final raw = await _readJsonList('shift_history.json');
+    return raw.map(ShiftRecord.fromJson).toList();
+  }
+
+  @override
+  Future<void> saveShiftHistory(List<ShiftRecord> items) => _writeJsonList(
+        'shift_history.json',
+        items.take(100).map((e) => e.toJson()).toList(),
+      );
+
+  @override
+  Future<List<CashExpenseRecord>> loadCashExpenses() async {
+    final raw = await _readJsonList('cash_expenses.json');
+    return raw.map(CashExpenseRecord.fromJson).toList();
+  }
+
+  @override
+  Future<void> saveCashExpenses(List<CashExpenseRecord> items) =>
+      _writeJsonList(
+        'cash_expenses.json',
+        items.take(200).map((e) => e.toJson()).toList(),
+      );
+
+  @override
+  Future<List<OpnameRecord>> loadOpnameHistory() async {
+    final raw = await _readJsonList('opname_history.json');
+    return raw.map(OpnameRecord.fromJson).toList();
+  }
+
+  @override
+  Future<void> saveOpnameHistory(List<OpnameRecord> items) => _writeJsonList(
+        'opname_history.json',
+        items.take(100).map((e) => e.toJson()).toList(),
+      );
+
+  @override
+  Future<CachedDailyReportSnapshot?> loadCachedDailyReport() async {
+    final raw = await _readJsonMap('daily_report_cache.json');
+    if (raw == null) return null;
+    return CachedDailyReportSnapshot.fromJson(raw);
+  }
+
+  @override
+  Future<void> saveCachedDailyReport(
+    CachedDailyReportSnapshot? snapshot,
+  ) async {
+    if (snapshot == null) {
+      await _deleteJsonFile('daily_report_cache.json');
+      return;
+    }
+    await _writeJsonMap('daily_report_cache.json', snapshot.toJson());
+  }
 }
 
 /// Fast in-memory implementation for unit tests & deterministic widget tests.
@@ -615,6 +883,16 @@ class MemoryLocalStorage implements LocalStorage {
   List<RecentLoginAccount> _recentLogins = [];
   PrinterSettings _printerSettings = const PrinterSettings();
   Map<PosShortcutAction, ShortcutCombo> _customShortcuts = {};
+  DraftCartSnapshot? _draftCart;
+  final Map<String, Map<String, double>> _warehouseStockById = {};
+  List<StockMutationLog> _stockLogs = [];
+  List<ShiftRecord> _shiftHistory = [];
+  List<CashExpenseRecord> _cashExpenses = [];
+  List<OpnameRecord> _opnameHistory = [];
+  CachedDailyReportSnapshot? _cachedDailyReport;
+
+  @override
+  String get storageDirectoryPath => '';
 
   @override
   Future<void> init() async {}
@@ -777,4 +1055,63 @@ class MemoryLocalStorage implements LocalStorage {
     Map<PosShortcutAction, ShortcutCombo> overrides,
   ) async =>
       _customShortcuts = Map<PosShortcutAction, ShortcutCombo>.from(overrides);
+
+  @override
+  Future<DraftCartSnapshot?> loadDraftCart() async => _draftCart;
+
+  @override
+  Future<void> saveDraftCart(DraftCartSnapshot? draft) async =>
+      _draftCart = (draft == null || draft.isEmpty) ? null : draft;
+
+  @override
+  Future<Map<String, double>> loadWarehouseStock(String warehouseId) async =>
+      Map<String, double>.from(_warehouseStockById[warehouseId] ?? const {});
+
+  @override
+  Future<void> saveWarehouseStock(
+    String warehouseId,
+    Map<String, double> stockMap,
+  ) async =>
+      _warehouseStockById[warehouseId] = Map<String, double>.from(stockMap);
+
+  @override
+  Future<List<StockMutationLog>> loadStockLogs() async => List.from(_stockLogs);
+
+  @override
+  Future<void> saveStockLogs(List<StockMutationLog> items) async =>
+      _stockLogs = List.from(items.take(200));
+
+  @override
+  Future<List<ShiftRecord>> loadShiftHistory() async =>
+      List.from(_shiftHistory);
+
+  @override
+  Future<void> saveShiftHistory(List<ShiftRecord> items) async =>
+      _shiftHistory = List.from(items.take(100));
+
+  @override
+  Future<List<CashExpenseRecord>> loadCashExpenses() async =>
+      List.from(_cashExpenses);
+
+  @override
+  Future<void> saveCashExpenses(List<CashExpenseRecord> items) async =>
+      _cashExpenses = List.from(items.take(200));
+
+  @override
+  Future<List<OpnameRecord>> loadOpnameHistory() async =>
+      List.from(_opnameHistory);
+
+  @override
+  Future<void> saveOpnameHistory(List<OpnameRecord> items) async =>
+      _opnameHistory = List.from(items.take(100));
+
+  @override
+  Future<CachedDailyReportSnapshot?> loadCachedDailyReport() async =>
+      _cachedDailyReport;
+
+  @override
+  Future<void> saveCachedDailyReport(
+    CachedDailyReportSnapshot? snapshot,
+  ) async =>
+      _cachedDailyReport = snapshot;
 }

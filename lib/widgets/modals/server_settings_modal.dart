@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import '../../services/product_image_cache_service.dart';
 import '../../state/pos_controller.dart';
 import '../../theme/pos_theme.dart';
 import 'modal_shell.dart';
@@ -27,6 +28,8 @@ class _ServerSettingsModalState extends State<ServerSettingsModal> {
   String? _testMessage;
   String? _unlockError;
   String? _unlockNotice;
+  ImageCacheStats? _cacheStats;
+  bool _clearingCache = false;
 
   @override
   void initState() {
@@ -37,6 +40,25 @@ class _ServerSettingsModalState extends State<ServerSettingsModal> {
       _unlockNotice =
           'Terverifikasi sebagai Super Admin (${widget.controller.cashierName}).';
     }
+    _loadCacheStats();
+  }
+
+  Future<void> _loadCacheStats() async {
+    final stats = await ProductImageCacheService.instance.getCacheStats();
+    if (!mounted) return;
+    setState(() => _cacheStats = stats);
+  }
+
+  Future<void> _clearImageCache() async {
+    if (_clearingCache) return;
+    setState(() => _clearingCache = true);
+    await widget.controller.clearProductImageCacheAsync();
+    final stats = await ProductImageCacheService.instance.getCacheStats();
+    if (!mounted) return;
+    setState(() {
+      _clearingCache = false;
+      _cacheStats = stats;
+    });
   }
 
   @override
@@ -549,6 +571,106 @@ class _ServerSettingsModalState extends State<ServerSettingsModal> {
                 ],
               ),
             ),
+
+          const SizedBox(height: 14),
+          // Persistent Disk Storage & Image Cache Info Card
+          Container(
+            key: const ValueKey('card_persistent_disk_cache'),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: PosColors.surfaceSubtle,
+              borderRadius: BorderRadius.circular(11),
+              border: Border.all(color: PosColors.border),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.storage_rounded,
+                      size: 16,
+                      color: PosColors.primary,
+                    ),
+                    const SizedBox(width: 7),
+                    const Expanded(
+                      child: Text(
+                        'Penyimpanan Cache Disk Lokal',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                          color: PosColors.text,
+                        ),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: PosColors.primarySoft,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: PosColors.primaryBorder),
+                      ),
+                      child: const Text(
+                        'Persisten (Anti Hilang)',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          color: PosColors.primaryDark,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  _cacheStats == null
+                      ? 'Memeriksa ukuran cache disk...'
+                      : 'Foto produk di disk: ${_cacheStats!.fileCount} file (${_cacheStats!.formattedSize}) · Maks 150 MB',
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: PosColors.textSecondary,
+                  ),
+                ),
+                if (widget.controller.localStorageDirectoryPath.isNotEmpty) ...[
+                  const SizedBox(height: 3),
+                  Text(
+                    widget.controller.localStorageDirectoryPath,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: PosTheme.monoStyle(
+                      fontSize: 10.5,
+                      color: PosColors.textMuted,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Hanya membersihkan cache foto produk; antrean offline, keranjang, & sesi tetap aman.',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          color: PosColors.textMuted,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    PosSecondaryBtn(
+                      key: const ValueKey('btn_clear_image_cache'),
+                      label: _clearingCache ? 'Membersihkan...' : 'Bersihkan Foto',
+                      icon: Icons.cleaning_services_outlined,
+                      onTap: _clearingCache ? null : _clearImageCache,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
         ],
       ),
       footerActions: [
