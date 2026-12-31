@@ -2486,5 +2486,56 @@ void main() {
       expect(upgraded.isUnsynced, isFalse);
       expect(upgraded.serverId, 43);
     });
+
+    test('Payment methods always place Cash (Tunai) first and select Cash by default even when server returns Transfer first', () async {
+      final memStorage = MemoryLocalStorage();
+      await memStorage.savePaymentMethods(const [
+        PaymentMethodOption(
+          id: '1',
+          code: 'TRF',
+          name: 'Transfer Bank',
+          isCash: false,
+          accountNumber: '000-000-0000',
+        ),
+        PaymentMethodOption(
+          id: '2',
+          code: 'TUNAI',
+          name: 'Tunai',
+          isCash: true,
+        ),
+        PaymentMethodOption(
+          id: '3',
+          code: 'VA',
+          name: 'Virtual Account',
+          isCash: false,
+        ),
+      ]);
+
+      final dio = Dio(BaseOptions(baseUrl: 'https://pos.local/api/v1'))
+        ..httpClientAdapter = _FakeHttpAdapter((options) async {
+          throw DioException(
+            requestOptions: options,
+            type: DioExceptionType.connectionError,
+          );
+        });
+      final repo = ApiPosRepository(
+        client: ApiClient(baseUrl: 'https://pos.local/api/v1', dio: dio),
+      );
+      final ctrl = PosController(repository: repo, storage: memStorage);
+      addTearDown(ctrl.dispose);
+      await ctrl.initialize();
+
+      // Cash (Tunai) must be first in list AND selected by default
+      expect(ctrl.paymentMethods.first.name, 'Tunai');
+      expect(ctrl.paymentMethods.first.isCash, isTrue);
+      expect(ctrl.selectedPaymentMethod.name, 'Tunai');
+      expect(ctrl.selectedPaymentMethod.isCash, isTrue);
+
+      // Even after selecting Transfer Bank, resetting cart defaults back to Cash (Tunai)
+      ctrl.setPaymentMethodOption(ctrl.paymentMethods[1]);
+      expect(ctrl.selectedPaymentMethod.name, 'Transfer Bank');
+      ctrl.resetCurrentCart(silent: true);
+      expect(ctrl.selectedPaymentMethod.name, 'Tunai');
+    });
   });
 }

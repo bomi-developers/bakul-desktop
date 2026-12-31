@@ -109,7 +109,11 @@ class ApiPosRepository implements PosRepository {
     final warehouseList =
         gudangDtos.map((e) => e.toWarehouseLocation()).toList();
     final paymentMethods =
-        methodDtos.map((e) => e.toPaymentMethodOption()).toList();
+        methodDtos.map((e) => e.toPaymentMethodOption()).toList()
+          ..sort((a, b) {
+            if (a.isCash == b.isCash) return 0;
+            return a.isCash ? -1 : 1;
+          });
     final customers = customerDtos.map((e) => e.toCustomer()).toList();
     final expenseCategories =
         expenseCatDtos.map((e) => e.toDomain()).where((c) => c.active).toList();

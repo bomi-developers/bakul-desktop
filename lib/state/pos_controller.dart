@@ -99,7 +99,7 @@ class PosController extends ChangeNotifier {
         ExpenseCategory(id: 'kat-3', name: 'Transportasi / Parkir'),
         ExpenseCategory(id: 'kat-4', name: 'Operasional Lainnya'),
       ];
-      _paymentMethods = List<PaymentMethodOption>.from(kDemoPaymentMethods);
+      _paymentMethods = _sortPaymentMethodsCashFirst(kDemoPaymentMethods);
       _customers = List<Customer>.from(createDemoCustomers());
       _products = List<Product>.from(kDefaultProducts);
       _syncedTransactions = List<TransactionRecord>.from(createDemoTransactions());
@@ -107,7 +107,7 @@ class PosController extends ChangeNotifier {
       _warehouseRequests = List<WarehouseRequest>.from(createDemoWarehouseRequests());
       _trxCounter = 113;
       _requestCounter = _warehouseRequests.length + 1;
-      _selectedPaymentMethodId = _paymentMethods.first.id;
+      _selectedPaymentMethodId = _defaultPaymentMethodId;
       _connectionStatus = ConnectionStatus.online;
     } else {
       _users = [];
@@ -279,6 +279,29 @@ class PosController extends ChangeNotifier {
   DiscountState _tax = const DiscountState(mode: DiscountMode.pct);
   DiscountState _service = const DiscountState(mode: DiscountMode.pct);
   late String _selectedPaymentMethodId;
+  bool _hasUserChosenPaymentMethod = false;
+
+  static List<PaymentMethodOption> _sortPaymentMethodsCashFirst(
+    Iterable<PaymentMethodOption> methods,
+  ) {
+    final cash = <PaymentMethodOption>[];
+    final nonCash = <PaymentMethodOption>[];
+    for (final m in methods) {
+      if (m.isCash) {
+        cash.add(m);
+      } else {
+        nonCash.add(m);
+      }
+    }
+    return [...cash, ...nonCash];
+  }
+
+  String get _defaultPaymentMethodId {
+    for (final m in _paymentMethods) {
+      if (m.isCash) return m.id;
+    }
+    return _paymentMethods.first.id;
+  }
 
   // Cached remote daily report snapshot (keyed by YYYY-MM-DD|cashierId)
   LaporanKasirHarianDto? _remoteDailyReport;
@@ -341,8 +364,8 @@ class PosController extends ChangeNotifier {
 
         final cachedMethods = await storage.loadPaymentMethods();
         if (cachedMethods.isNotEmpty) {
-          _paymentMethods = cachedMethods;
-          _selectedPaymentMethodId = _paymentMethods.first.id;
+          _paymentMethods = _sortPaymentMethodsCashFirst(cachedMethods);
+          _selectedPaymentMethodId = _defaultPaymentMethodId;
         }
 
         final cachedCustomers = await storage.loadCustomers();
@@ -420,6 +443,7 @@ class PosController extends ChangeNotifier {
             if (savedDraft.paymentMethodId != null &&
                 _paymentMethods.any((m) => m.id == savedDraft.paymentMethodId)) {
               _selectedPaymentMethodId = savedDraft.paymentMethodId!;
+              _hasUserChosenPaymentMethod = true;
             }
             if (_cart.isNotEmpty) {
               _selectedCartProductId = _cart.last.productId;
@@ -683,9 +707,10 @@ class PosController extends ChangeNotifier {
       _expenseCategories = List<ExpenseCategory>.from(snapshot.expenseCategories);
     }
     if (snapshot.paymentMethods.isNotEmpty) {
-      _paymentMethods = List<PaymentMethodOption>.from(snapshot.paymentMethods);
-      if (!_paymentMethods.any((m) => m.id == _selectedPaymentMethodId)) {
-        _selectedPaymentMethodId = _paymentMethods.first.id;
+      _paymentMethods = _sortPaymentMethodsCashFirst(snapshot.paymentMethods);
+      if (!_hasUserChosenPaymentMethod ||
+          !_paymentMethods.any((m) => m.id == _selectedPaymentMethodId)) {
+        _selectedPaymentMethodId = _defaultPaymentMethodId;
       }
     }
 
@@ -2304,6 +2329,7 @@ class PosController extends ChangeNotifier {
   }
 
   void setPaymentMethodOption(PaymentMethodOption option) {
+    _hasUserChosenPaymentMethod = true;
     if (_selectedPaymentMethodId == option.id) return;
     _selectedPaymentMethodId = option.id;
     _persistDraftCart();
@@ -2767,6 +2793,8 @@ class PosController extends ChangeNotifier {
     _discount = const DiscountState();
     _tax = const DiscountState(mode: DiscountMode.pct);
     _service = const DiscountState(mode: DiscountMode.pct);
+    _hasUserChosenPaymentMethod = false;
+    _selectedPaymentMethodId = _defaultPaymentMethodId;
     _persistDraftCart();
     notifyListeners();
     if (!silent) {
